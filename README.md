@@ -41,7 +41,7 @@
 1.  **克隆仓库**
 
     ```bash
-    git clone https://github.com/JinBiLianShao/NetCmdRegister.git
+    git clone https://github.com/jinbilianshao99/NetCmdRegister.git
     cd NetCmdRegister
     ```
 
