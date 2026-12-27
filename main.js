@@ -19,6 +19,7 @@ const dgram = require('dgram'); // 用于 UDP 通信的 Node.js 模块
 const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
+const { responder } = require('./protocol');
 const { isValidHexPayload } = require('./utils');
 
 /**
@@ -57,9 +58,55 @@ const createWindow = () => {
             protocol, address, localPort, time: Date.now(), rawHex: msg.toString('hex')
         });
     };
+    // 规则只在显式启用的监听会话生效。只能回复数据报的实际来源。
+    let simulation = null;
+    win.webContents.on('did-start-loading', () => { simulation = null; });
+    ipcMain.handle('configure-reply', (event, config) => {
+        if (!isTrustedSender(event) || event.senderFrame !== win.webContents.mainFrame) {
+            throw new Error('非法调用来源');
+        }
+        if (!config) {
+            simulation = null;
+            return;
+        }
+        if (!udpServer || udpServer.address().port !== config.port) throw new Error('请先启动对应的 UDP 监听');
+        if (!net.isIPv4(config.peer)) throw new Error('请指定允许应答的对端 IPv4 地址');
+        simulation = { peer: config.peer, respond: responder(config.profiles) };
+    });
+
+    // 刷新窗口会停用自动应答，仍在运行的监听端口需要重新显示。
+    win.webContents.on('did-finish-load', () => {
+        if (udpServer) {
+            try {
+                const port = udpServer.address().port;
+                win.webContents.send('server-status', { running: true, port });
+            } catch {
+                // 尚未完成 bind 时由 listening 事件通知。
+            }
+        }
+    });
+
     const receiveUDP = (socket) => {
         socket.on('message', (msg, peer) => {
-            receive('UDP', msg, `${peer.address}:${peer.port}`, socket.address().port);
+            const address = `${peer.address}:${peer.port}`;
+            const localPort = socket.address().port;
+            receive('UDP', msg, address, localPort);
+            if (!simulation || socket !== udpServer || peer.address !== simulation.peer || win.isDestroyed()) return;
+            const result = simulation.respond(msg);
+            if (!result) return;
+            if (result.error) {
+                win.webContents.send('log-message', result.error, 'error');
+                return;
+            }
+            const reply = Buffer.from(result.reply);
+            socket.send(reply, peer.port, peer.address, err => {
+                if (win.isDestroyed()) return;
+                if (err) return win.webContents.send('log-message', '自动应答失败：' + err.message, 'error');
+                win.webContents.send('auto-reply', {
+                    protocol: 'UDP', address, localPort, time: Date.now(),
+                    name: '自动应答 · ' + result.name, rawHex: reply.toString('hex')
+                });
+            });
         });
     };
     const tcpClients = new Map();
@@ -131,6 +178,7 @@ const createWindow = () => {
             return;
         }
         
+        simulation = null;
         const socket = udpServer;
         udpServer = null;
         socket.close(() => {
@@ -215,6 +263,11 @@ const createWindow = () => {
         defaultPath: 'net-cmd-config.json',
         filters: [{ name: 'JSON Files', extensions: ['json'] }]
     }));
+    ipcMain.handle('export-profile', (event, data) => saveText(event, data, {
+        title: '导出协议模板',
+        defaultPath: 'protocol.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+    }));
     ipcMain.handle('export-log', (event, data) => saveText(event, data, {
         title: '导出当前日志',
         defaultPath: `net-cmd-log-${Date.now()}.json`,
@@ -224,11 +277,11 @@ const createWindow = () => {
     /**
      * 处理导入命令的请求
      */
-    ipcMain.handle('import-commands', async (event) => {
+    ipcMain.handle('import-commands', async (event, profile = false) => {
         if (!isTrustedSender(event)) return { success: false, error: '非法调用来源' };
         const { canceled, filePaths } = await dialog.showOpenDialog({
-            title: '导入命令配置',
-            filters: [{ name: '配置', extensions: ['json', 'cfg'] }],
+            title: profile ? '导入协议模板' : '导入命令配置',
+            filters: [{ name: '配置', extensions: profile ? ['json'] : ['json', 'cfg'] }],
             properties: ['openFile']
         });
 
@@ -249,7 +302,7 @@ const createWindow = () => {
         if (udpServer) udpServer.close();
         udpClient.close();
         for (const channel of ['start-udp-server', 'stop-udp-server', 'send-udp-command',
-            'send-tcp-command', 'export-commands', 'export-log', 'import-commands']) {
+            'send-tcp-command', 'export-commands', 'export-log', 'import-commands', 'configure-reply', 'export-profile']) {
             ipcMain.removeHandler(channel);
         }
     });

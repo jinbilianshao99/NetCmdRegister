@@ -30,7 +30,11 @@
     <div class="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 flex-grow w-full">
         <header class="text-center mb-6">
             <h1 class="text-4xl font-bold text-slate-900">网络命令注册器</h1>
-            <p class="text-slate-500 mt-2">UDP / TCP 命令调试与回包分析</p>
+            <div class="studio-entry">
+                <span>UDP / TCP 命令调试与回包分析</span>
+                <button id="studio-open">协议模拟台</button>
+                <button id="quick-stop" hidden></button>
+            </div>
         </header>
 
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full">
@@ -214,6 +218,74 @@
             <a href="mailto:2013182991@qq.com" class="font-medium hover:text-slate-700 transition-colors">联系作者</a>
         </p>
     </footer>
+    <dialog id="studio" aria-labelledby="studio-title">
+        <header>
+            <div class="studio-line">
+                <h2 id="studio-title">协议模拟台</h2>
+                <select id="profile-list" aria-label="已保存的协议模板"></select>
+                <button id="sample">载入示例</button>
+                <button id="import-profile">导入</button>
+                <button id="export-profile">导出</button>
+                <button id="studio-close" class="right">关闭</button>
+            </div>
+            <div class="studio-line">
+                <input id="profile-name" maxlength="48" placeholder="模板名称" aria-label="模板名称">
+                <button id="save-profile" class="primary">保存模板</button>
+                <button id="delete-profile">删除</button>
+                <span class="hint">改名保存为新模板</span>
+                <button id="reply-mode" class="right">配置 UDP 自动应答</button>
+            </div>
+        </header>
+        <div class="studio-main">
+            <section id="reply-panel" hidden>
+                <h3>模拟站控 · UDP 自动应答</h3>
+                <p id="reply-port"></p>
+                <p>选择已保存的请求 / 响应对。仅唯一匹配且校验通过时，从监听端口原路应答。</p>
+                <div id="rule-list"></div>
+                <div class="studio-line">
+                    <label>允许的对端 IPv4 <input id="reply-peer" value="127.0.0.1"></label>
+                    <button id="arm" class="primary">启用应答</button>
+                    <button id="disarm">停止应答</button>
+                </div>
+                <p id="active-rules"></p>
+                <p class="hint">关闭模拟台后继续运行。生效的是启用时的配置，修改后请重新启用。停止监听或刷新窗口会清除应答规则。</p>
+            </section>
+            <nav class="studio-line">
+                <button id="show-request">请求帧</button>
+                <button id="show-response">响应帧</button>
+                <button id="append-field" class="right">＋ 添加字段</button>
+            </nav>
+            <p class="hint">可按字段或字节偏移指定范围，含两端。偏移从 0 开始。留空时长度统计全帧，校验从帧头算到校验位之前。固定值参与匹配，数据项可变。</p>
+            <div class="field-scroll">
+                <table>
+                    <thead><tr><th>偏移</th><th>字段名称</th><th>字节</th><th>类型</th><th>HEX 值 / 计算规则</th><th>计算起止</th><th>顺序 / 删除</th></tr></thead>
+                    <tbody id="field-rows"></tbody>
+                </table>
+            </div>
+            <section class="preview">
+                <div class="studio-line"><h3 id="preview-label">组帧预览</h3><span id="preview-size"></span></div>
+                <output id="frame-hex"></output>
+            </section>
+            <div class="studio-line">
+                <strong id="target-label"></strong>
+                <button id="send-frame" class="primary">发送当前帧</button>
+                <button id="register-frame" title="将固定 HEX 放入添加命令页，保存后可定时发送">转为普通命令</button>
+                <button id="open-decode" class="right">解析报文 / 试算应答</button>
+            </div>
+            <section id="decode-panel" hidden>
+                <textarea id="decode-input" rows="2" placeholder="粘贴完整 HEX 帧，按当前页的字段规则校验与拆解" aria-label="待解析报文"></textarea>
+                <div class="studio-line">
+                    <button id="last-rx">取最近接收</button>
+                    <button id="use-preview">取当前预览</button>
+                    <button id="decode-frame" class="primary">解析并校验</button>
+                </div>
+                <output id="decode-result"></output>
+            </section>
+        </div>
+        <footer id="studio-status" role="status"></footer>
+    </dialog>
+    <script src="protocol.js"></script>
+    <script src="studio.js"></script>
     <script src="utils.js"></script>
     <script src="renderer.js"></script>
 </body>

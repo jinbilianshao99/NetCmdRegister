@@ -5,6 +5,10 @@
 
 **NetCmdRegister** 是一个基于 Electron 的 UDP / TCP 命令调试工具。嵌入式开发和测试人员可以把常用十六进制报文保存为具名命令，重复下发并检查回包。
 
+## 协议模拟台
+
+打开主界面「协议模拟台」，分别配置请求和响应。支持定长字段、自动长度、按字段或字节范围校验、请求字段回填、离线解析、UDP / TCP 主动发送和 UDP 自动应答。详见 [模拟台使用指南](PROTOCOL.md)。可直接导入 [状态查询模板](examples/status-xor.json) 或 [带序号与 CRC16 的模板](examples/sequence-crc16.json)。
+
 ## 联调示例
 
 1. 在「添加/编辑」中填写命令名称和十六进制字节。请使用设备协议规定的查询报文。
@@ -113,6 +117,9 @@ git push origin v1.1.5
 ```
 NetCmdRegister/
 ├── main.js                      # Electron 主进程：窗口管理、UDP/TCP 服务、文件 IO
+├── protocol.js                  # 协议编译、组帧、校验和匹配
+├── studio.js                    # 协议模拟台与模板管理
+├── examples/                    # 可导入的协议模板
 ├── renderer.js                  # 渲染进程：UI 交互逻辑
 ├── preload.js                   # 预加载脚本：主进程与渲染进程的安全通信桥梁
 ├── utils.js                     # 纯函数工具库（浏览器 / Node 双环境）

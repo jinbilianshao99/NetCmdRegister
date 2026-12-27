@@ -42,6 +42,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
      * @returns {Promise<{success: boolean, error?: string}>}
      */
     exportCommands: (commandsData) => ipcRenderer.invoke('export-commands', commandsData),
+    exportProfile: data => ipcRenderer.invoke('export-profile', data),
+    importProfile: () => ipcRenderer.invoke('import-commands', true),
+    configureReply: config => ipcRenderer.invoke('configure-reply', config),
+    onAutoReply: callback => {
+        const handler = (_event, data) => callback(data);
+        ipcRenderer.on('auto-reply', handler);
+        return () => ipcRenderer.removeListener('auto-reply', handler);
+    },
     exportLog: (data) => ipcRenderer.invoke('export-log', data),
 
     /**

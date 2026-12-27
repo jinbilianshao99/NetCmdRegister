@@ -11,6 +11,7 @@ const { setTimeout: delay } = require('node:timers/promises');
 const profile = fs.mkdtempSync(path.join(app.getPath('temp'), 'netcmd-test-'));
 app.setPath('userData', profile);
 const filePath = path.join(profile, 'log.json');
+dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
 dialog.showSaveDialog = async () => ({ canceled: false, filePath });
 
 async function testWindow(win) {
@@ -32,7 +33,7 @@ async function testWindow(win) {
             if (await evaluate(condition)) return;
             await delay(40);
         }
-        throw new Error('等待超时 ' + condition + '\n' + await evaluate('logContainer.innerText'));
+        throw new Error('等待超时 ' + await evaluate("document.getElementById('studio-status').textContent") + condition + '\n' + await evaluate('logContainer.innerText'));
     };
     await evaluate(`
         commandNameInput.value = '查询版本';
@@ -94,6 +95,79 @@ async function testWindow(win) {
     assert.equal(connections, 1);
     assert.equal(await evaluate('logs.sentBytes'), 4);
     assert.equal(await evaluate('logs.recvBytes'), 4);
+    // 模拟外部设备：独立套接字只记录数据，不做回显。
+    const peer = dgram.createSocket('udp4');
+    const packets = [];
+    peer.on('message', (msg, source) => packets.push([msg.toString('hex'), source.port]));
+    peer.bind(0, host);
+    await once(peer, 'listening');
+    await evaluate(`
+        window.clickId = id => document.getElementById(id).click();
+        window.textOf = id => document.getElementById(id).textContent;
+        protocolSelect.value = 'udp';
+        destPortInput.value = '${peer.address().port}';
+        clickId('studio-open');
+    `);
+    assert.equal(await evaluate("textOf('frame-hex')"), 'AA 00 0A 00 00 00 01 01 01 55');
+    const sent = once(peer, 'message');
+    await evaluate("clickId('send-frame')");
+    await sent;
+    assert.equal(packets.shift()[0], 'aa000a00000001010155');
+    await evaluate("clickId('show-response')");
+    assert.equal(await evaluate("textOf('frame-hex')"), 'AA 00 0B 00 00 00 01 81 00 81 55');
+    await evaluate(`
+        const statusField = document.querySelector('#field-rows tr:nth-child(5) td:nth-child(5) input');
+        statusField.value = '02';
+        statusField.dispatchEvent(new Event('input'));
+        clickId('show-request');
+        clickId('open-decode');
+        document.getElementById('decode-input').value = 'aa000a12345678010155';
+        clickId('decode-frame');
+    `);
+    assert.match(await evaluate("textOf('decode-result')"), /AA 00 0B 12 34 56 78 81 02 83 55/);
+    await evaluate("clickId('save-profile'); clickId('export-profile')");
+    await until("textOf('studio-status').includes('已导出')");
+    assert.equal(JSON.parse(fs.readFileSync(filePath)).response[4].value, '02');
+    await evaluate(`
+        clickId('open-decode');
+        clickId('reply-mode');
+        document.getElementById('reply-peer').value = '127.0.0.2';
+        clickId('arm');
+    `);
+    await until("textOf('active-rules').includes('127.0.0.2')");
+    const query = Buffer.from('aa000a12345678010155', 'hex');
+    peer.send(query, port, host);
+    await delay(100);
+    assert.equal(packets.length, 0);
+    await evaluate("document.getElementById('reply-peer').value = '127.0.0.1'; clickId('arm')");
+    await until("textOf('active-rules').includes('127.0.0.1')");
+    await evaluate("clickId('studio-close')");
+    peer.send(Buffer.from('aa000a12345678010055', 'hex'), port, host);
+    await delay(100);
+    assert.equal(packets.length, 0);
+    const answered = once(peer, 'message');
+    peer.send(query, port, host);
+    await answered;
+    assert.deepEqual(packets, [['aa000b1234567881028355', port]]);
+    await until("logRows.innerText.includes('自动应答 · 状态查询')");
+    await evaluate("clickId('quick-stop')");
+    await until("document.getElementById('quick-stop').hidden");
+    peer.send(query, port, host);
+    await delay(100);
+    assert.equal(packets.length, 1);
+    await evaluate("clickId('studio-open'); clickId('import-profile')");
+    await until("textOf('studio-status').includes('已载入')");
+    await evaluate("clickId('show-response')");
+    assert.equal(await evaluate("textOf('frame-hex')"), 'AA 00 0B 00 00 00 01 81 02 83 55');
+    await evaluate(`
+        const algorithm = document.querySelector('#field-rows tr:nth-child(6) td:nth-child(5) select');
+        algorithm.value = 'modbus';
+        algorithm.dispatchEvent(new Event('change'));
+    `);
+    assert.match(await evaluate("textOf('frame-hex')"), /^AA 00 0C 00 00 00 01 81 02 .. .. 55$/);
+    await evaluate("clickId('register-frame')");
+    assert.equal(await evaluate('commandPayloadTextarea.value'), await evaluate("textOf('frame-hex')"));
+    peer.close();
     await evaluate('toggleUdpBtn.click()');
     await until('!isServerRunning');
     udp.close();
@@ -108,7 +182,7 @@ const fail = err => {
 setTimeout(() => fail('Electron 测试超时'), 25000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
-        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出和清空通过');
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答通过');
         app.exit(0);
     }).catch(fail));
 });

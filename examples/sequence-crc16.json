@@ -1,0 +1,110 @@
+{
+  "version": 1,
+  "name": "带序号的查询 · CRC16",
+  "request": [
+    {
+      "name": "帧头",
+      "size": 1,
+      "kind": "fixed",
+      "value": "AA"
+    },
+    {
+      "name": "长度",
+      "size": 2,
+      "kind": "length",
+      "order": "le",
+      "range": "field",
+      "startField": "设备地址",
+      "endField": "命令字"
+    },
+    {
+      "name": "设备地址",
+      "size": 4,
+      "kind": "data",
+      "value": "00 00 00 01"
+    },
+    {
+      "name": "序号",
+      "size": 2,
+      "kind": "data",
+      "value": "34 12"
+    },
+    {
+      "name": "命令字",
+      "size": 1,
+      "kind": "fixed",
+      "value": "01"
+    },
+    {
+      "name": "校验",
+      "size": 2,
+      "kind": "check",
+      "algorithm": "modbus",
+      "order": "le",
+      "range": "field",
+      "startField": "设备地址"
+    },
+    {
+      "name": "帧尾",
+      "size": 1,
+      "kind": "fixed",
+      "value": "55"
+    }
+  ],
+  "response": [
+    {
+      "name": "帧头",
+      "size": 1,
+      "kind": "fixed",
+      "value": "AA"
+    },
+    {
+      "name": "长度",
+      "size": 2,
+      "kind": "length",
+      "order": "le",
+      "range": "field",
+      "startField": "设备地址",
+      "endField": "状态"
+    },
+    {
+      "name": "设备地址",
+      "size": 4,
+      "kind": "copy",
+      "source": "设备地址"
+    },
+    {
+      "name": "序号",
+      "size": 2,
+      "kind": "copy",
+      "source": "序号"
+    },
+    {
+      "name": "命令字",
+      "size": 1,
+      "kind": "fixed",
+      "value": "81"
+    },
+    {
+      "name": "状态",
+      "size": 1,
+      "kind": "data",
+      "value": "00"
+    },
+    {
+      "name": "校验",
+      "size": 2,
+      "kind": "check",
+      "algorithm": "modbus",
+      "order": "le",
+      "range": "field",
+      "startField": "设备地址"
+    },
+    {
+      "name": "帧尾",
+      "size": 1,
+      "kind": "fixed",
+      "value": "55"
+    }
+  ]
+}

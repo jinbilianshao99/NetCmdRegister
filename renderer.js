@@ -110,7 +110,7 @@ const createLogNode = row => {
     } else {
         const rx = row.type === 'recv';
         const direction = rx ? (row.protocol === 'TCP' ? '接收块' : '接收') : '发送';
-        const port = row.localPort ? ` → 本地:${row.localPort}` : '';
+        const port = rx && row.localPort ? ` → 本地:${row.localPort}` : '';
         const text = NCU.decodeHex(row.rawHex, rx ? decodeSelect.value : 'hex');
         const label = rx ? '' : row.name + ' · ';
         node.append(`${row.protocol} ${direction} · ${row.rawHex.length / 2} B\n${row.address}${port}\n${label}${text}`);
@@ -608,6 +608,7 @@ deleteSelectedBtn.addEventListener('click', () => {
 if (window.electronAPI) {
     window.electronAPI.onLogMessage((msg, type) => addLog(msg, type));
     window.electronAPI.onServerStatus((status) => updateServerStatusUI(status.running, status.port));
+    window.electronAPI.onAutoReply(data => recordLog({ ...data, type: 'sent' }));
     window.electronAPI.onRecvMessage(data => recordLog({ ...data, type: 'recv' }));
 } else {
     addLog('当前环境无 Electron 桥接（纯浏览器模式），网络功能不可用。', 'error');
@@ -617,4 +618,23 @@ if (window.electronAPI) {
 window.addEventListener('load', () => {
     loadCommands();
     switchTab('list');
+});
+
+// 协议工作台沿用主界面的目标地址、连接、发送日志与监听服务。
+window.setupProtocolStudio({
+    target: () => ({ ip: destIpInput.value.trim(), port: Number(destPortInput.value), protocol: protocolSelect.value }),
+    port: () => isServerRunning ? Number(localPortInput.value) : null,
+    latest: () => (frozen?.rows || logs.since()).findLast(row => row.type === 'recv'),
+    register: (name, payload) => {
+        if ((commandNameInput.value || commandPayloadTextarea.value) && !confirm('替换添加/编辑页中未保存的内容？')) {
+            throw new Error('已保留原命令草稿');
+        }
+        commandNameInput.value = name;
+        commandPayloadTextarea.value = payload;
+        addCommandBtn.querySelector('span').textContent = '添加/更新命令';
+        switchTab('add');
+        commandNameInput.focus();
+    },
+    send: sendCommand,
+    log: addLog
 });
