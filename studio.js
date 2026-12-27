@@ -30,10 +30,17 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             }
         };
     };
+    let damagedLibrary = null;
     try {
-        const stored = JSON.parse(localStorage.getItem(storageKey) || '[]');
-        stored.forEach(P.compile);
-        saved = stored;
+        const raw = localStorage.getItem(storageKey);
+        const { valid, skipped } = P.loadLibrary(raw);
+        saved = valid;
+        if (skipped) {
+            damagedLibrary = raw;
+            const message = `已跳过 ${skipped} 项异常配置，首次保存前将备份原模板库。`;
+            status(message, true);
+            log(message, 'error');
+        }
         if (saved.length) draft = window.structuredClone(saved[0]);
     } catch (err) {
         status('本地协议模板无法读取：' + err.message, true);
@@ -235,6 +242,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
     }
 
     function persist(profiles) {
+        if (damagedLibrary !== null) {
+            localStorage.setItem(storageKey + '.backup.' + Date.now(), damagedLibrary);
+            damagedLibrary = null;
+        }
         localStorage.setItem(storageKey, JSON.stringify(profiles));
         saved = profiles;
         renderLibrary();
@@ -335,13 +346,13 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         status('校验通过' + (side === 'response' ? '，取请求值字段按当前请求核对' : '，仅本地试算'));
     });
 
-    function showActive(text) {
+    function showActive(text, config) {
+        devices.open(config);
         active = text;
         $('quick-stop').hidden = !text;
         $('quick-stop').textContent = '停止自动应答 · ' + text;
         $('active-rules').textContent = text ? '运行中 · ' + text : '当前未启用自动应答';
         $('live-state').hidden = !text || !activeHasState;
-        $('state-values').textContent = '尚无写入记录，查询使用模板初始值。';
         $('disarm').disabled = !text;
         $('arm').textContent = text ? '重新启用' : '启用应答';
     }
@@ -490,18 +501,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         status('离线测试已完成，未影响正在运行的 UDP 会话');
     });
 
-    async function refreshState(reset = false) {
-        if (!active) return;
-        const entries = await api.deviceState(reset);
-        $('state-values').textContent = entries.map(e => e.address + '  ·  ' + e.key + ' = ' + e.value).join('\n')
-            || '尚无写入记录，查询使用模板初始值。';
-    }
-    action('refresh-state', () => refreshState());
-    action('reset-state', async () => {
-        if (!confirm('将运行中所有设备的变量恢复为模板初值？')) return;
-        await refreshState(true);
-        log('已重置 UDP 模拟设备状态');
-    });
+    const devices = window.createDevicePanel({ api, action, status, log });
 
     function setMode(mode) {
         for (const key of ['edit', 'offline', 'reply']) {
@@ -519,7 +519,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
     action('reply-mode', async () => {
         setMode('reply');
         updatePort();
-        await refreshState();
+        await devices.refresh();
     });
     action('arm', async () => {
         if (dirty) throw new Error('请先保存当前修改，或切换到已保存的模板');
@@ -528,10 +528,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         const peer = $('reply-peer').value.trim();
         const local = port();
         if (!profiles.length) throw new Error('请勾选至少一个已保存的模板');
-        await api.configureReply({ peer, profiles, port: local });
+        const config = await api.configureReply({ peer, profiles, port: local });
         const text = local + ' ← ' + peer + ' · ' + profiles.map(p => p.name).join('、');
         activeHasState = profiles.some(p => !!p.state);
-        showActive(text);
+        showActive(text, config);
         status('UDP 自动应答已启用');
         log('启用 UDP 自动应答 · ' + text);
     });
@@ -553,7 +553,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         updatePort();
         renderFields();
         $('studio').showModal();
-        if (!$('online-panel').hidden && !$('reply-panel').hidden) return refreshState();
+        if (!$('online-panel').hidden && !$('reply-panel').hidden) return devices.refresh();
     });
     action('studio-close', () => $('studio').close());
     renderLibrary();

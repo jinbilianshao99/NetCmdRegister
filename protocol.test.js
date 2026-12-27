@@ -180,3 +180,90 @@ describe('设备状态与批量联调', () => {
         expect(results[4].error).toMatch(/没有匹配/);
     });
 });
+
+describe('模板库恢复及快速匹配', () => {
+    test('数组型算法不会静默退化为累加，坏模板不影响其他模板', () => {
+        const invalid = P.example();
+        invalid.request[4].algorithm = ['xor'];
+        expect(() => P.compile(invalid)).toThrow(/校验算法/);
+        expect(() => P.checksum(['xor'], [1, 1])).toThrow();
+        const valid = P.stateExamples();
+        expect(P.loadLibrary(JSON.stringify([valid[0], invalid, valid[1]]))).toEqual({ valid, skipped: 1 });
+        expect(P.loadLibrary('{')).toEqual({ valid: [], skipped: 1 });
+        expect(P.loadLibrary(null)).toEqual({ valid: [], skipped: 0 });
+    });
+
+    test.each(Object.keys(P.algorithms))('%s · 快速匹配和逐字段诊断结果一致', algorithm => {
+        const { request } = P.example();
+        Object.assign(request[4], { algorithm, size: P.algorithms[algorithm][1], startField: '设备地址' });
+        const frame = P.compileFrame(request);
+        const bytes = frame.build();
+        expect(frame.matches(bytes)).toBe(true);
+        for (let i = 0; i < bytes.length; i++) {
+            const changed = bytes.slice();
+            changed[i] ^= 0x80;
+            expect(frame.matches(changed)).toBe(!frame.mismatch(changed));
+            expect(frame.matches(changed)).toBe(false);
+        }
+    });
+
+    test('离线比对给出首个偏移，覆盖长度不同的情况', () => {
+        const hex = 'AA000A00000001010155';
+        const results = P.runScenario(P.stateExamples(), hex + ' => AA00FF\n' + hex + ' => AA00');
+        expect(results[0].error).toContain('偏移 2 · 预期 FF，实际 0B');
+        expect(results[1].error).toContain('偏移 2 · 预期 结束，实际 0B');
+    });
+});
+
+describe('在线设备状态', () => {
+    const write = { address: '00000001', key: '电源', value: '02', expected: null };
+    test('手动写入后响应使用新值和新校验，单个恢复不影响其他设备', () => {
+        const run = P.responder(P.stateExamples());
+        expect(run.variables()[0]).toMatchObject({ key: '电源', width: 1, initial: '00', addrSize: 4 });
+        expect(run.edit(write)).toMatchObject({ before: '00', after: '02' });
+        run.edit({ ...write, address: '00000002' });
+        const query = P.parse('AA000A00000001010155');
+        expect(P.hex(run(query).reply)).toBe('AA 00 0B 00 00 00 01 81 02 83 55');
+        run.edit({ ...write, value: null, expected: '02' });
+        expect(run(query).reply[8]).toBe(0);
+        expect(run.snapshot()).toEqual([{ address: '00 00 00 02', key: '电源', value: '02' }]);
+    });
+    test('只能操作允许的设备、变量及宽度，旧快照不覆盖控制命令', () => {
+        const profiles = P.stateExamples();
+        for (const rule of profiles) rule.request[2].kind = 'fixed';
+        const run = P.responder(profiles);
+        expect(() => run.edit({ ...write, address: '00000002' })).toThrow(/地址/);
+        expect(() => run.edit({ ...write, key: '温度' })).toThrow(/变量/);
+        expect(() => run.edit({ ...write, value: '0001' })).toThrow(/字节/);
+        expect(run.snapshot()).toEqual([]);
+        run(P.parse('AA000B0000000102010355'));
+        expect(() => run.edit(write)).toThrow(/已改变/);
+        expect(() => run.edit({ ...write, value: null })).toThrow(/已改变/);
+        expect(run.snapshot()[0].value).toBe('01');
+    });
+    test('写满后允许覆盖及恢复，不驱逐其他记录', () => {
+        const run = P.responder(P.stateExamples());
+        for (let i = 0; i < 1024; i++) run.edit({ ...write, address: i.toString(16).padStart(8, '0') });
+        expect(() => run.edit({ ...write, address: 'FFFFFFFF' })).toThrow(/已满/);
+        run.edit({ ...write, expected: '02', value: 'FF' });
+        run.edit({ ...write, expected: 'FF', value: null });
+        run.edit({ ...write, address: 'FFFFFFFF' });
+        expect(run.snapshot()).toHaveLength(1024);
+    });
+    test.each([
+        ['int-le', '-2', 2, 'FE FF'],
+        ['uint-be', '256', 2, '01 00'],
+        ['uint-le', '18446744073709551615', 8, 'FF FF FF FF FF FF FF FF'],
+        ['int-be', '-9223372036854775808', 8, '80 00 00 00 00 00 00 00']
+    ])('精确转换 %s %s', (format, text, size, hex) => {
+        expect(P.encodeValue(text, format, size)).toBe(hex);
+        expect(P.displayValue(hex, format)).toBe(text);
+    });
+    test('拒绝溢出、非整数和错误的字节数', () => {
+        for (const text of ['-129', '128', '1.5', '1e2', '']) {
+            expect(() => P.encodeValue(text, 'int-le', 1)).toThrow();
+        }
+        expect(() => P.encodeValue('-1', 'uint-be', 2)).toThrow();
+        expect(() => P.encodeValue('01', 'hex', 2)).toThrow();
+    });
+});

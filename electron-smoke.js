@@ -11,7 +11,10 @@ const { setTimeout: delay } = require('node:timers/promises');
 const profile = fs.mkdtempSync(path.join(app.getPath('temp'), 'netcmd-test-'));
 app.setPath('userData', profile);
 const filePath = path.join(profile, 'log.json');
-dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [filePath] });
+dialog.showOpenDialog = async () => {
+    await delay(100);
+    return { canceled: false, filePaths: [filePath] };
+};
 dialog.showSaveDialog = async () => ({ canceled: false, filePath });
 
 async function testWindow(win) {
@@ -169,13 +172,41 @@ async function testWindow(win) {
         assert.equal(reply.toString('hex'), expected);
     };
     await exchange('aa000b0000000102010355', 'aa000b0000000182018355');
+    // 第 1 台刚被对端写入，编辑器仍是旧快照。禁止用旧值覆盖最新状态。
+    await evaluate(`
+        window.setInput = (id, value, event = 'input') => {
+            const el = document.getElementById(id);
+            el.value = value;
+            el.dispatchEvent(new Event(event));
+        };
+        setInput('live-value', '02');
+        clickId('apply-state');
+    `);
+    await until("textOf('studio-status').includes('设备状态已改变')");
+    await exchange('aa000a00000001010155', 'aa000b0000000181018055');
     await evaluate("clickId('refresh-state')");
     await until("textOf('state-values').includes('00 00 00 01  ·  电源 = 01')");
     await evaluate("clickId('offline-mode'); clickId('run-scenario')");
     assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
     await exchange('aa000a00000001010155', 'aa000b0000000181018055');
     await exchange('aa000a00000002010155', 'aa000b0000000281008155');
-    await evaluate('window.electronAPI.deviceState(true)');
+    await evaluate("clickId('reply-mode')");
+    await until("textOf('studio-status').includes('已刷新在线状态')");
+    await evaluate(`
+        setInput('live-address', '00 00 00 02');
+        setInput('live-format', 'uint-be', 'change');
+        setInput('live-value', '256');
+    `);
+    assert.equal(await evaluate("document.getElementById('apply-state').disabled"), true);
+    await evaluate("setInput('live-value','2'); clickId('apply-state')");
+    await until("textOf('state-values').includes('00 00 00 02  ·  电源 = 02')");
+    await exchange('aa000a00000002010155', 'aa000b0000000281028355');
+    await exchange('aa000a00000001010155', 'aa000b0000000181018055');
+    await evaluate("clickId('restore-state')");
+    await until("textOf('studio-status').includes('手动恢复')");
+    await exchange('aa000a00000002010155', 'aa000b0000000281008155');
+    await evaluate("window.confirm = () => true; clickId('reset-state')");
+    await until("textOf('studio-status').includes('全部设备状态已恢复')");
     await exchange('aa000a00000001010155', 'aa000b0000000181008155');
     await evaluate("clickId('reply-mode'); clickId('disarm')");
     await until("document.getElementById('quick-stop').hidden");
@@ -188,7 +219,8 @@ async function testWindow(win) {
     assert.equal(await evaluate("document.querySelector('.binding-row input').value"), '电源');
     await evaluate("clickId('studio-close')");
     await evaluate("clickId('studio-open'); clickId('import-profile')");
-    await until("textOf('studio-status').includes('已载入')");
+    // 上一份模板的提示同样包含“已载入”，等待导入真正切换了表单。
+    await until("document.getElementById('profile-name').value === '状态查询' && textOf('studio-status').includes('保存后可用于自动应答')");
     await evaluate("clickId('show-response')");
     assert.equal(await evaluate("textOf('frame-hex')"), 'AA 00 0B 00 00 00 01 81 02 83 55');
     await evaluate(`
@@ -211,7 +243,7 @@ const fail = err => {
     console.error(err);
     app.exit(1);
 };
-setTimeout(() => fail('Electron 测试超时'), 25000).unref();
+setTimeout(() => fail('Electron 测试超时'), 35000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
         console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态与离线联调通过');

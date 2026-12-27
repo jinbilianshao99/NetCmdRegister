@@ -268,10 +268,31 @@
                 <p class="hint">关闭模拟台后继续运行。修改模板后需重新启用。重新启用、停止应答或刷新窗口会清空状态。</p>
                 <div id="live-state" hidden>
                     <div class="studio-line">
-                        <h3>已写入的设备状态</h3>
+                        <h3>在线设备控制</h3>
                         <button id="refresh-state">刷新快照</button>
                         <button id="reset-state">重置全部状态</button>
                     </div>
+                    <div id="state-editor" hidden>
+                        <div class="state-controls">
+                            <label>状态变量<select id="live-key"></select></label>
+                            <label>设备地址 · HEX<input id="live-address" autocomplete="off" maxlength="96"></label>
+                            <label>输入格式<select id="live-format">
+                                <option value="hex">HEX</option>
+                                <option value="uint-be">无符号整数 · 大端</option>
+                                <option value="uint-le">无符号整数 · 小端</option>
+                                <option value="int-be">有符号整数 · 大端</option>
+                                <option value="int-le">有符号整数 · 小端</option>
+                            </select></label>
+                            <label>新值<input id="live-value" autocomplete="off" maxlength="192"></label>
+                        </div>
+                        <div class="studio-line">
+                            <span id="live-preview" role="status"></span>
+                            <button id="apply-state" class="primary right">应用到此设备</button>
+                            <button id="restore-state">恢复此变量</button>
+                        </div>
+                        <p class="hint">下一次查询生效。后续控制报文仍可更新此值。修改前若收到新值，请刷新快照。</p>
+                    </div>
+                    <h3>已写入的状态</h3>
                     <output id="state-values"></output>
                 </div>
                 </section>
@@ -322,6 +343,7 @@
         <footer id="studio-status" role="status"></footer>
     </dialog>
     <script src="protocol.js"></script>
+    <script src="device-panel.js"></script>
     <script src="studio.js"></script>
     <script src="utils.js"></script>
     <script src="renderer.js"></script>

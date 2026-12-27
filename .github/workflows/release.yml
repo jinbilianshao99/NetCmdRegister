@@ -27,7 +27,7 @@ jobs:
 
       - name: 语法检查
         run: |
-          for f in main.js preload.js renderer.js utils.js utils.test.js protocol.js studio.js protocol.test.js electron-smoke.js; do
+          for f in device-panel.js main.js preload.js renderer.js utils.js utils.test.js protocol.js studio.js protocol.test.js electron-smoke.js; do
             node --check "$f" && echo "OK $f"
           done
 
@@ -36,6 +36,9 @@ jobs:
 
       - name: 单元测试
         run: npx jest
+
+      - name: Electron 回环测试
+        run: xvfb-run -a npm run test:electron -- --no-sandbox --disable-gpu
 
   build-linux:
     needs: verify

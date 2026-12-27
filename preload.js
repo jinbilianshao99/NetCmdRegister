@@ -44,7 +44,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
     exportProfile: data => ipcRenderer.invoke('export-profile', data),
     importProfile: () => ipcRenderer.invoke('import-commands', true),
     version: process.argv.find(arg => arg.startsWith('--netcmd-version='))?.split('=')[1],
-    deviceState: reset => ipcRenderer.invoke('device-state', reset),
+    deviceState: request => ipcRenderer.invoke('device-state', request),
     configureReply: config => ipcRenderer.invoke('configure-reply', config),
     onAutoReply: callback => {
         const handler = (_event, data) => callback(data);

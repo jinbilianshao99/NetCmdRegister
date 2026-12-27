@@ -18,6 +18,7 @@ module.exports = [
                 __dirname: 'readonly',
                 Buffer: 'readonly',
                 TextDecoder: 'readonly',
+                BigInt: 'readonly',
                 console: 'readonly',
                 URL: 'readonly'
             }

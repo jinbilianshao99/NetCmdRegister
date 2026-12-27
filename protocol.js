@@ -6,6 +6,7 @@
     };
 
     function checksum(kind, bytes) {
+        if (typeof kind !== 'string' || !Object.hasOwn(algorithms, kind)) throw new Error('未知校验算法');
         if (kind === 'modbus' || kind === 'ccitt') {
             let crc = 0xffff;
             for (const byte of bytes) {
@@ -19,7 +20,6 @@
             }
             return crc;
         }
-        if (!Object.hasOwn(algorithms, kind)) throw new Error('未知校验算法');
         let result = 0;
         for (const byte of bytes) result = kind === 'xor' ? result ^ byte : result + byte;
         if (kind === 'lrc') result = -result;
@@ -72,7 +72,7 @@
             } else if (f.kind === 'length' || f.kind === 'check') {
                 if (!['le', 'be'].includes(f.order)) throw new Error(f.name + ' 字节序无效');
                 if (f.kind === 'length' && ![1, 2, 4].includes(f.size)) throw new Error('长度字段支持 1、2 或 4 字节');
-                if (f.kind === 'check' && (!Object.hasOwn(algorithms, f.algorithm) || algorithms[f.algorithm][1] !== f.size)) {
+                if (f.kind === 'check' && (typeof f.algorithm !== 'string' || !Object.hasOwn(algorithms, f.algorithm) || algorithms[f.algorithm][1] !== f.size)) {
                     throw new Error(f.name + ' 校验算法与宽度不匹配');
                 }
             } else throw new Error(f.name + ' 类型无效');
@@ -83,7 +83,7 @@
         const checks = fields.filter(f => f.kind === 'check');
         const copies = fields.filter(f => f.kind === 'copy');
         function boundary(name, end) {
-            if (!name) return null;
+            if (name == null || name === '') return null;
             const field = fields.find(f => f.name === name);
             if (!field) throw new Error('范围引用的字段不存在：' + name);
             return field.offset + (end ? field.size - 1 : 0);
@@ -118,22 +118,36 @@
             return bytes;
         }
 
+        // 路由时先检查已知字节，只有候选规则才需要遍历载荷计算校验。
+        const known = fields.filter(f => f.kind === 'fixed' || f.kind === 'length');
+        function matches(bytes) {
+            if (bytes.length !== size) return false;
+            for (const f of known) {
+                for (let i = f.offset; i < f.offset + f.size; i++) {
+                    if (base[i] !== bytes[i]) return false;
+                }
+            }
+            for (const f of checks) {
+                const expected = checkBytes(f, bytes);
+                if (expected.some((b, i) => b !== bytes[f.offset + i])) return false;
+            }
+            return true;
+        }
+
         // 数据项按宽度提取。回填字段在提供对应请求时额外比对。
-        function mismatch(bytes, input, describe = true) {
-            if (bytes.length !== size) return !describe || `帧长应为 ${size} B，实际 ${bytes.length} B`;
+        function mismatch(bytes, input) {
+            if (bytes.length !== size) return `帧长应为 ${size} B，实际 ${bytes.length} B`;
             for (const f of fields) {
                 if (f.kind === 'data' || (f.kind === 'copy' && !input)) continue;
                 let expected = base.subarray(f.offset, f.offset + f.size);
                 if (f.kind === 'check') expected = checkBytes(f, bytes);
                 if (f.kind === 'copy') expected = input.subarray(f.sourceOffset, f.sourceOffset + f.size);
                 if (expected.some((b, i) => b !== bytes[f.offset + i])) {
-                    if (!describe) return true;
                     return `${f.name} 不匹配，期望 ${hex(expected)}，实际 ${hex(bytes.subarray(f.offset, f.offset + f.size))}`;
                 }
             }
             return '';
         }
-        const matches = bytes => !mismatch(bytes, undefined, false);
         return { size, fields, build, mismatch, matches };
     }
 
@@ -192,7 +206,16 @@
                     (initial && prior.initial && initial !== prior.initial))) {
                     throw new Error(key + ' 在不同规则中的地址宽度、变量宽度或初始值不一致');
                 }
-                schema.set(key, { width, addrSize, initial: initial || prior?.initial });
+                const item = prior || { width, addrSize, fixed: [] };
+                if (to) {
+                    item.initial = initial;
+                    const device = rule.state.device;
+                    const address = hex(device.bytes);
+                    item.address ??= address;
+                    if (device.kind === 'data') item.wildcard = true;
+                    else if (!item.fixed.includes(address)) item.fixed.push(address);
+                }
+                schema.set(key, item);
             }
         }
         function respond(bytes) {
@@ -223,6 +246,32 @@
             return { name: rule.name, reply };
         }
         respond.snapshot = () => Array.from(memory.values(), ({ address, key, value }) => ({ address, key, value: hex(value) }));
+        // 仅暴露可被查询的变量。限制固定设备地址，避免写入永远无法读回的记录。
+        respond.variables = () => Array.from(schema, ([key, item]) => ({
+            key, width: item.width, addrSize: item.addrSize, initial: item.initial,
+            address: item.address, fixed: item.wildcard ? [] : [...item.fixed]
+        })).filter(item => item.initial !== undefined);
+        respond.edit = ({ address, key, value, expected }) => {
+            const item = schema.get(key);
+            if (!item?.initial) throw new Error('请选择运行中可读取的变量');
+            const addr = parse(address);
+            if (addr.length !== item.addrSize) throw new Error('设备地址需要 ' + item.addrSize + ' 字节');
+            address = hex(addr);
+            if (!item.wildcard && !item.fixed.includes(address)) throw new Error('没有匹配此地址的查询规则');
+            const id = address + ':' + key;
+            const prior = memory.get(id);
+            const actual = prior ? hex(prior.value) : null;
+            if (actual !== expected) throw new Error('设备状态已改变，请刷新快照后再应用');
+            if (value === null) {
+                memory.delete(id);
+            } else {
+                const bytes = parse(value);
+                if (bytes.length !== item.width) throw new Error(key + ' 需要 ' + item.width + ' 字节');
+                if (!prior && memory.size >= 1024) throw new Error('状态已满，请先恢复部分变量');
+                memory.set(id, { id, address, key, value: bytes });
+            }
+            return { address, key, before: actual ?? item.initial, after: value === null ? item.initial : hex(memory.get(id).value) };
+        };
         respond.reset = () => memory.clear();
         return respond;
     }
@@ -241,7 +290,14 @@
                 if (!result) throw new Error('没有匹配的请求，请检查长度、固定值与校验');
                 if (result.error) throw new Error(result.error);
                 const actual = hex(result.reply);
-                const error = expected && expected !== actual ? '预期 ' + expected : '';
+                let error = '';
+                if (expected && expected !== actual) {
+                    const want = expected.split(' ');
+                    const got = actual.split(' ');
+                    let offset = 0;
+                    while (offset < want.length && want[offset] === got[offset]) offset++;
+                    error = `偏移 ${offset} · 预期 ${want[offset] ?? '结束'}，实际 ${got[offset] ?? '结束'}\n预期 ${expected}`;
+                }
                 return { name: result.name, actual, error, checked: !!expected };
             } catch (err) {
                 return { error: err.message };
@@ -284,7 +340,54 @@
         };
     }
 
-    const api = { algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, runScenario };
+    // 使用 BigInt 保持 64 位整数精度，HEX 始终采用线上的字节顺序。
+    function encodeValue(text, format, width) {
+        if (!Number.isInteger(width) || width < 1 || width > 64) throw new Error('变量宽度无效');
+        if (format === 'hex') {
+            const value = parse(text);
+            if (value.length !== width) throw new Error('请输入 ' + width + ' 字节 HEX');
+            return hex(value);
+        }
+        if (!/^(u?int)-(le|be)$/.test(format) || width > 8) throw new Error('整数格式仅支持 1 至 8 字节');
+        if (!/^-?\d+$/.test(text.trim())) throw new Error('请输入十进制整数');
+        const n = BigInt(text.trim());
+        const bits = width * 8;
+        const min = format.startsWith('int') ? -(1n << BigInt(bits - 1)) : 0n;
+        const max = min + (1n << BigInt(bits)) - 1n;
+        if (n < min || n > max) throw new Error(`允许范围 ${min} 至 ${max}`);
+        const bytes = parse(BigInt.asUintN(bits, n).toString(16).padStart(width * 2, '0'));
+        return hex(format.endsWith('le') ? bytes.reverse() : bytes);
+    }
+
+    function displayValue(raw, format) {
+        if (format === 'hex') return raw;
+        const bytes = parse(raw);
+        if (format.endsWith('le')) bytes.reverse();
+        const n = BigInt('0x' + hex(bytes).replaceAll(' ', ''));
+        return String(format.startsWith('int') ? BigInt.asIntN(bytes.length * 8, n) : n);
+    }
+
+    function loadLibrary(raw) {
+        const valid = [];
+        let skipped = 0;
+        try {
+            const all = JSON.parse(raw ?? '[]');
+            if (!Array.isArray(all)) throw new Error('模板库格式不符');
+            for (const profile of all) {
+                try {
+                    compile(profile);
+                    valid.push(profile);
+                } catch {
+                    skipped++;
+                }
+            }
+        } catch {
+            skipped++;
+        }
+        return { valid, skipped };
+    }
+
+    const api = { encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, runScenario };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.Protocol = api;
 })();

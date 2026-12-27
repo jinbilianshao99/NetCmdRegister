@@ -12,8 +12,9 @@
  * @license MIT
  */
 
-const { app, BrowserWindow, ipcMain, dialog } = require('electron');
+const { app, BrowserWindow, ipcMain, dialog, shell } = require('electron');
 const path = require('path');
+const { pathToFileURL } = require('node:url');
 const dgram = require('dgram'); // 用于 UDP 通信的 Node.js 模块
 const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
@@ -40,16 +41,17 @@ const createWindow = () => {
         }
     });
 
-    // 校验 IPC 调用是否来自本应用的渲染进程，防止外部脚本滥用
-    const isTrustedSender = (event) => {
-        const frameUrl = event.senderFrame && event.senderFrame.url;
-        return typeof frameUrl === 'string' && frameUrl.startsWith('file://');
-    };
-
-    // 加载应用的 HTML 文件
-    win.loadFile('index.html');
-    // 开发时取消下面注释可以打开开发者工具
-    // win.webContents.openDevTools();
+    const entry = path.join(__dirname, 'index.html');
+    const trustedUrl = pathToFileURL(entry).href;
+    const isTrustedSender = event => !win.isDestroyed() && event.sender === win.webContents
+        && event.senderFrame === win.webContents.mainFrame && event.senderFrame?.url === trustedUrl;
+    win.webContents.on('will-navigate', event => event.preventDefault());
+    const links = new Set(['https://github.com/jinbilianshao99/NetCmdRegister', 'mailto:2013182991@qq.com']);
+    win.webContents.setWindowOpenHandler(({ url }) => {
+        if (links.has(url)) shell.openExternal(url).catch(err => console.error(err.message));
+        return { action: 'deny' };
+    });
+    win.loadFile(entry);
 
     // UDP 原路应答发往客户端的临时端口，主动上报则通常发往单独的监听端口。
     const receive = (protocol, msg, address, localPort) => {
@@ -60,16 +62,21 @@ const createWindow = () => {
     };
     // 规则只在显式启用的监听会话生效。只能回复数据报的实际来源。
     let simulation = null;
+    let nextSession = 0;
     win.webContents.on('did-start-loading', () => { simulation = null; });
-    ipcMain.handle('device-state', (event, reset) => {
-        if (!isTrustedSender(event) || event.senderFrame !== win.webContents.mainFrame || !simulation) {
-            throw new Error('没有运行中的应答会话');
+    ipcMain.handle('device-state', (event, request) => {
+        if (!isTrustedSender(event) || !simulation || request?.session !== simulation.session) {
+            throw new Error('应答会话已改变，请重新打开自动应答面板');
         }
-        if (reset === true) simulation.respond.reset();
-        return simulation.respond.snapshot();
+        const { respond } = simulation;
+        let change;
+        if (request.action === 'reset') respond.reset();
+        else if (request.action === 'edit') change = respond.edit(request);
+        else if (request.action !== 'snapshot') throw new Error('未知状态操作');
+        return { entries: respond.snapshot(), change };
     });
     ipcMain.handle('configure-reply', (event, config) => {
-        if (!isTrustedSender(event) || event.senderFrame !== win.webContents.mainFrame) {
+        if (!isTrustedSender(event)) {
             throw new Error('非法调用来源');
         }
         if (!config) {
@@ -78,7 +85,9 @@ const createWindow = () => {
         }
         if (!udpServer || udpServer.address().port !== config.port) throw new Error('请先启动对应的 UDP 监听');
         if (!net.isIPv4(config.peer)) throw new Error('请指定允许应答的对端 IPv4 地址');
-        simulation = { peer: config.peer, respond: responder(config.profiles) };
+        const respond = responder(config.profiles);
+        simulation = { peer: config.peer, respond, session: ++nextSession };
+        return { session: simulation.session, variables: respond.variables() };
     });
 
     // 刷新窗口会停用自动应答，仍在运行的监听端口需要重新显示。
@@ -98,7 +107,7 @@ const createWindow = () => {
             const address = `${peer.address}:${peer.port}`;
             const localPort = socket.address().port;
             receive('UDP', msg, address, localPort);
-            if (!simulation || socket !== udpServer || peer.address !== simulation.peer || win.isDestroyed()) return;
+            if (!simulation || !peer.port || socket !== udpServer || peer.address !== simulation.peer || win.isDestroyed()) return;
             const result = simulation.respond(msg);
             if (!result) return;
             if (result.error) {
@@ -199,6 +208,7 @@ const createWindow = () => {
 
     ipcMain.handle('start-udp-server', (event, port) => {
         if (!isTrustedSender(event)) return;
+        if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('监听端口无效');
         startUDPServer(port);
     });
 
@@ -209,6 +219,8 @@ const createWindow = () => {
 
     const prepareMessage = (event, command) => {
         if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender.');
+        if (!Number.isInteger(command?.port) || command.port < 1 || command.port > 65535 ||
+            typeof command.ip !== 'string' || !command.ip.trim()) throw new Error('发送目标无效');
         if (!isValidHexPayload(command.payload)) throw new Error('命令内容不是合法的十六进制');
         return Buffer.from(command.payload.replace(/\s/g, ''), 'hex');
     };
