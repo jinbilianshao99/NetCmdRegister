@@ -1,0 +1,116 @@
+// 真实 Electron 窗口和本机回环，不读取用户命令，不连接外部设备。
+const { app, dialog } = require('electron');
+const assert = require('node:assert/strict');
+const dgram = require('node:dgram');
+const net = require('node:net');
+const fs = require('node:fs');
+const path = require('node:path');
+const { once } = require('node:events');
+const { setTimeout: delay } = require('node:timers/promises');
+
+const profile = fs.mkdtempSync(path.join(app.getPath('temp'), 'netcmd-test-'));
+app.setPath('userData', profile);
+const filePath = path.join(profile, 'log.json');
+dialog.showSaveDialog = async () => ({ canceled: false, filePath });
+
+async function testWindow(win) {
+    const host = '127.0.0.1';
+    const udp = dgram.createSocket('udp4');
+    let connections = 0;
+    const tcp = net.createServer(socket => {
+        connections++;
+        socket.pipe(socket);
+    });
+    udp.on('message', (msg, peer) => udp.send(msg, peer.port, peer.address));
+    udp.bind(0, host);
+    tcp.listen(0, host);
+    await Promise.all([once(udp, 'listening'), once(tcp, 'listening')]);
+
+    const evaluate = code => win.webContents.executeJavaScript(code);
+    const until = async condition => {
+        for (let i = 0; i < 100; i++) {
+            if (await evaluate(condition)) return;
+            await delay(40);
+        }
+        throw new Error('等待超时 ' + condition + '\n' + await evaluate('logContainer.innerText'));
+    };
+    await evaluate(`
+        commandNameInput.value = '查询版本';
+        commandPayloadTextarea.value = '41 E4 BD A0';
+        addCommandBtn.click();
+        destPortInput.value = '${udp.address().port}';
+        selectAllCheckbox.click();
+        roundInput.value = '2';
+        sendIntervalInput.value = '100';
+        toggleScheduledSendBtn.click();
+    `);
+    await until("logContainer.innerText.includes('已完成 2 轮') && logs.recvBytes === 8");
+    assert.equal(await evaluate('logs.sentBytes'), 8);
+
+    // 单独的 UDP 监听端口，一次上报只记一次。
+    await evaluate('window.electronAPI.startUDPServer(0)');
+    await until('isServerRunning');
+    const port = await evaluate('Number(udpStatusText.textContent.match(/[0-9]+/)[0])');
+    udp.send(Buffer.from('OK'), port, host);
+    await until("document.querySelectorAll('.log-recv').length === 3");
+    await evaluate(`
+        pauseLog.click();
+        logFilter.value = 'recv';
+        logFilter.dispatchEvent(new Event('change'));
+        decodeSelect.value = 'utf8';
+        decodeSelect.dispatchEvent(new Event('change'));
+        protocolSelect.value = 'tcp';
+        destPortInput.value = '${tcp.address().port}';
+        document.querySelector('.send-btn').click();
+    `);
+    await until('logs.recvBytes >= 14');
+    assert.equal(await evaluate('logs.recvBytes'), 14);
+    assert.equal(await evaluate('logRows.childElementCount'), 3);
+    assert.match(await evaluate('logRows.innerText'), /A你/);
+    await evaluate('exportLog.click()');
+    await until("logStatus.textContent.includes('已导出')");
+    const rows = JSON.parse(fs.readFileSync(filePath, 'utf8'));
+    assert.deepEqual(rows.map(row => row.rawHex), ['41e4bda0', '41e4bda0', '4f4b']);
+    await evaluate('pauseLog.click()');
+    await until("logRows.innerText.includes('TCP 接收块')");
+    await evaluate("clearLogBtn.click(); addLog('已清空', 'info')");
+    await until('!logEmptyState.hidden');
+    await evaluate("logFilter.value = ''; logFilter.dispatchEvent(new Event('change'))");
+    assert.equal(await evaluate('logRows.childElementCount'), 1);
+    assert.equal(await evaluate('logs.recvBytes + logs.sentBytes'), 0);
+    // 空闲超过建连超时后仍复用原连接，且停止时不能继续发送同轮第二条。
+    await delay(5100);
+    await evaluate(`
+        commandNameInput.value = '第二条';
+        commandPayloadTextarea.value = 'AA';
+        addCommandBtn.click();
+        selectAllCheckbox.click();
+        roundInput.value = '0';
+        toggleScheduledSendBtn.click();
+        toggleScheduledSendBtn.click();
+    `);
+    await until('logs.recvBytes >= 4');
+    await delay(200);
+    assert.equal(connections, 1);
+    assert.equal(await evaluate('logs.sentBytes'), 4);
+    assert.equal(await evaluate('logs.recvBytes'), 4);
+    await evaluate('toggleUdpBtn.click()');
+    await until('!isServerRunning');
+    udp.close();
+    tcp.close();
+    win.close();
+}
+
+const fail = err => {
+    console.error(err);
+    app.exit(1);
+};
+setTimeout(() => fail('Electron 测试超时'), 25000).unref();
+app.once('browser-window-created', (_, win) => {
+    win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出和清空通过');
+        app.exit(0);
+    }).catch(fail));
+});
+app.on('quit', () => fs.rmSync(profile, { recursive: true, force: true }));
+require('./main');

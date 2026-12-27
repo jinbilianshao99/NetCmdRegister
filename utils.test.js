@@ -7,6 +7,7 @@
 
 const {
     isValidHexPayload,
+    LogBuffer,
     escapeHtml,
     parseCfgCommands,
     normalizeCommands,
@@ -121,4 +122,35 @@ describe('decodeHex', () => {
     test('非法输入回退原值', () => {
         expect(decodeHex('zz', 'hex')).toBe('ZZ');
     });
+});
+
+describe('LogBuffer', () => {
+    test('覆盖最旧记录，增量读取保持顺序，暂停快照独立', () => {
+        const logs = new LogBuffer(2);
+        logs.append({ type: 'recv', rawHex: 'aabb' });
+        const snapshot = logs.since();
+        logs.append({ type: 'info', message: '状态' });
+        logs.append({ type: 'sent', rawHex: 'ff' });
+        expect(logs.since().map(row => row.id)).toEqual([1, 2]);
+        expect(logs.since(2).map(row => row.id)).toEqual([2]);
+        expect(snapshot[0].rawHex).toBe('aabb');
+        expect(logs.sentBytes).toBe(1);
+        expect(logs.recvBytes).toBe(2);
+        logs.clear();
+        expect(logs.since()).toEqual([]);
+        expect(logs.total + logs.sentBytes + logs.recvBytes).toBe(0);
+    });
+
+    test('突发 10000 条后只保留最后 800 条', () => {
+        const logs = new LogBuffer();
+        for (let i = 0; i < 10000; i++) logs.append({ type: 'recv', rawHex: '00' });
+        expect(logs.since()).toHaveLength(800);
+        expect(logs.since()[0].id).toBe(9200);
+        expect(logs.recvBytes).toBe(10000);
+    });
+});
+
+test('ASCII 高位字节不可打印，UTF-8 无效序列以替换符显示', () => {
+    expect(decodeHex('41ff00807e', 'ascii')).toBe('A...~');
+    expect(decodeHex('ff410a', 'utf8')).toBe('�A.');
 });

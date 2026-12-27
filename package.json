@@ -45,7 +45,9 @@
   "scripts": {
     "start": "electron .",
     "test": "jest",
-    "lint": "eslint main.js preload.js renderer.js",
+    "test:electron": "electron electron-smoke.js",
+    "benchmark:log": "electron benchmark-log.js",
+    "lint": "eslint main.js preload.js renderer.js utils.js utils.test.js electron-smoke.js benchmark-log.js",
     "build": "electron-builder",
     "build:linux": "electron-builder --linux",
     "build:win": "electron-builder --win"

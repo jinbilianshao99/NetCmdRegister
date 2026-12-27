@@ -42,6 +42,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
      * @returns {Promise<{success: boolean, error?: string}>}
      */
     exportCommands: (commandsData) => ipcRenderer.invoke('export-commands', commandsData),
+    exportLog: (data) => ipcRenderer.invoke('export-log', data),
 
     /**
      * (新增) 从文件导入命令

@@ -17,6 +17,7 @@ module.exports = [
                 process: 'readonly',
                 __dirname: 'readonly',
                 Buffer: 'readonly',
+                TextDecoder: 'readonly',
                 console: 'readonly',
                 URL: 'readonly'
             }

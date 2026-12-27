@@ -113,19 +113,56 @@ function decodeHex(rawHex, mode) {
         if (mode === 'hex') {
             return rawHex.match(/.{1,2}/g)?.join(' ').toUpperCase() || '';
         }
-        // 浏览器环境无 Buffer，仅 Node 环境使用 Buffer
-        if (typeof Buffer === 'undefined') return rawHex;
-        const buf = Buffer.from(rawHex, 'hex');
-        if (mode === 'ascii') {
-            return buf.toString('ascii').replace(/[\x00-\x1f\x7f]/g, '.');
+        // contextIsolation 下的渲染进程没有 Node Buffer。
+        const bytes = new Uint8Array(rawHex.length / 2);
+        for (let i = 0; i < bytes.length; i++) {
+            bytes[i] = parseInt(rawHex.slice(i * 2, i * 2 + 2), 16);
         }
-        return buf.toString('utf8').replace(/[\x00-\x1f\x7f]/g, '.');
+        if (mode === 'ascii') {
+            let text = '';
+            for (const byte of bytes) {
+                text += byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : '.';
+            }
+            return text;
+        }
+        return new TextDecoder().decode(bytes).replace(/[\x00-\x1f\x7f]/g, '.');
     } catch {
         return rawHex;
     }
 }
 
+// 序号用于增量刷新和淘汰旧 DOM 节点，暂停时只冻结读视图。
+class LogBuffer {
+    constructor(capacity = 800) {
+        this.capacity = capacity;
+        this.clear();
+    }
+
+    clear() {
+        this.rows = new Array(this.capacity);
+        this.total = 0;
+        this.sentBytes = 0;
+        this.recvBytes = 0;
+    }
+
+    append(entry) {
+        const id = this.total++;
+        this.rows[id % this.capacity] = { id, ...entry };
+        if (entry.type === 'sent') this.sentBytes += entry.rawHex.length / 2;
+        if (entry.type === 'recv') this.recvBytes += entry.rawHex.length / 2;
+    }
+
+    since(start = 0) {
+        const rows = [];
+        for (let id = Math.max(start, this.total - this.capacity); id < this.total; id++) {
+            rows.push(this.rows[id % this.capacity]);
+        }
+        return rows;
+    }
+}
+
 const api = {
+    LogBuffer,
     isValidHexPayload,
     escapeHtml,
     parseCfgCommands,

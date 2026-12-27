@@ -19,22 +19,7 @@ const dgram = require('dgram'); // 用于 UDP 通信的 Node.js 模块
 const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
-// UDP 相关变量
-let udpServer = null; // 存储 UDP 服务端实例
-let udpClient = null; // 存储 UDP 客户端实例
-// TCP 客户端缓存（按 host:port 复用连接，避免每次发送重复握手）
-const tcpClients = new Map();
-
-/**
- * 校验 payload 是否为合法的十六进制字节序列（允许空格分隔，必须为偶数个 hex 字符）
- * @param {string} payload
- * @returns {boolean}
- */
-const isValidHexPayload = (payload) => {
-    if (typeof payload !== 'string') return false;
-    const hex = payload.replace(/\s/g, '');
-    return hex.length > 0 && hex.length % 2 === 0 && /^[0-9a-fA-F]+$/.test(hex);
-};
+const { isValidHexPayload } = require('./utils');
 
 /**
  * 创建应用主窗口
@@ -65,10 +50,24 @@ const createWindow = () => {
     // 开发时取消下面注释可以打开开发者工具
     // win.webContents.openDevTools();
 
-    // 初始化持久化的 UDP 客户端
-    udpClient = dgram.createSocket('udp4');
+    // UDP 原路应答发往客户端的临时端口，主动上报则通常发往单独的监听端口。
+    const receive = (protocol, msg, address, localPort) => {
+        if (win.isDestroyed()) return;
+        win.webContents.send('recv-message', {
+            protocol, address, localPort, time: Date.now(), rawHex: msg.toString('hex')
+        });
+    };
+    const receiveUDP = (socket) => {
+        socket.on('message', (msg, peer) => {
+            receive('UDP', msg, `${peer.address}:${peer.port}`, socket.address().port);
+        });
+    };
+    const tcpClients = new Map();
+    let udpServer = null;
+    const udpClient = dgram.createSocket('udp4');
+    receiveUDP(udpClient);
     udpClient.on('error', (err) => {
-        // 将错误信息发送到渲染进程
+        if (win.isDestroyed()) return;
         win.webContents.send('log-message', `UDP客户端错误: ${err.stack}`, 'error');
     });
 
@@ -81,15 +80,15 @@ const createWindow = () => {
      */
     const startUDPServer = (port) => {
         if (udpServer) {
-            const currentPort = udpServer.address().port;
-            win.webContents.send('log-message', 
-                `UDP服务已在运行，端口: ${currentPort}`, 'error');
+            win.webContents.send('log-message', 'UDP 服务正在运行或切换状态。', 'error');
             return;
         }
 
-        udpServer = dgram.createSocket('udp4');
+        const socket = dgram.createSocket('udp4');
+        udpServer = socket;
 
-        udpServer.on('error', (err) => {
+        socket.on('error', (err) => {
+            if (win.isDestroyed() || socket !== udpServer) return;
             if (err.code === 'EADDRINUSE') {
                 win.webContents.send('log-message',
                     `端口 ${port} 已被占用，无法启动 UDP 服务。请更换端口或先关闭占用该端口的程序。`, 'error');
@@ -100,19 +99,11 @@ const createWindow = () => {
             stopUDPServer();
         });
 
-        udpServer.on('message', (msg, rinfo) => {
-            const rawHex = msg.toString('hex');
-            const hexString = rawHex.match(/.{1,2}/g)?.join(' ') || '';
-            win.webContents.send('recv-message', {
-                address: `${rinfo.address}:${rinfo.port}`,
-                rawHex
-            });
-            win.webContents.send('log-message', 
-                `从 ${rinfo.address}:${rinfo.port} 收到回执: ${hexString}`, 'recv');
-        });
+        receiveUDP(socket);
 
-        udpServer.on('listening', () => {
-            const address = udpServer.address();
+        socket.on('listening', () => {
+            if (win.isDestroyed() || socket !== udpServer) return;
+            const address = socket.address();
             win.webContents.send('log-message', 
                 `UDP服务已启动，监听地址: ${address.address}:${address.port}`, 'info');
             win.webContents.send('server-status', { 
@@ -122,7 +113,7 @@ const createWindow = () => {
         });
         
         try {
-            udpServer.bind(port);
+            socket.bind(port);
         } catch (err) {
             win.webContents.send('log-message', 
                 `绑定端口 ${port} 失败: ${err.message}`, 'error');
@@ -140,10 +131,12 @@ const createWindow = () => {
             return;
         }
         
-        udpServer.close(() => {
+        const socket = udpServer;
+        udpServer = null;
+        socket.close(() => {
+            if (win.isDestroyed() || udpServer) return;
             win.webContents.send('log-message', 'UDP服务已成功关闭。', 'info');
             win.webContents.send('server-status', { running: false });
-            udpServer = null;
         });
     };
 
@@ -159,112 +152,46 @@ const createWindow = () => {
         stopUDPServer();
     });
 
-    ipcMain.handle('send-udp-command', async (event, command) => {
+    const prepareMessage = (event, command) => {
+        if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender.');
+        if (!isValidHexPayload(command.payload)) throw new Error('命令内容不是合法的十六进制');
+        return Buffer.from(command.payload.replace(/\s/g, ''), 'hex');
+    };
+
+    ipcMain.handle('send-udp-command', (event, command) => {
+        const message = prepareMessage(event, command);
         return new Promise((resolve, reject) => {
-            if (!isTrustedSender(event)) {
-                return reject(new Error('Untrusted IPC sender.'));
-            }
-            if (!udpClient) {
-                win.webContents.send('log-message', 
-                    'UDP客户端未初始化，无法发送命令。', 'error');
-                return reject(new Error('UDP client not initialized.'));
-            }
-
-            try {
-                if (!isValidHexPayload(command.payload)) {
-                    const err = new Error(`命令内容不是合法的十六进制: ${command.payload}`);
-                    win.webContents.send('log-message', err.message, 'error');
-                    return reject(err);
-                }
-                const message = Buffer.from(
-                    command.payload.replace(/\s/g, ''), 
-                    'hex'
-                );
-
-                udpClient.send(
-                    message, 
-                    command.port, 
-                    command.ip, 
-                    (err) => {
-                        if (err) {
-                            win.webContents.send('log-message', 
-                                `发送 UDP 命令到 ${command.ip}:${command.port} 失败: ${err.message}`, 
-                                'error');
-                            reject(err);
-                        } else {
-                            // 成功的日志由渲染进程根据上下文添加，这里只处理失败情况
-                            resolve();
-                        }
-                    }
-                );
-            } catch (error) {
-                win.webContents.send('log-message', 
-                    `发送 UDP 命令失败: ${error.message}`, 'error');
-                reject(error);
-            }
+            udpClient.send(message, command.port, command.ip, err => {
+                if (err) return reject(err);
+                resolve({ time: Date.now() });
+            });
         });
     });
 
-    /**
-     * 通过 TCP 发送命令（复用已建立的连接，按 host:port 缓存）
-     */
-    ipcMain.handle('send-tcp-command', async (event, command) => {
-        if (!isTrustedSender(event)) throw new Error('Untrusted IPC sender.');
-        if (!isValidHexPayload(command.payload)) {
-            const err = new Error(`命令内容不是合法的十六进制: ${command.payload}`);
-            win.webContents.send('log-message', err.message, 'error');
-            throw err;
-        }
-        const message = Buffer.from(command.payload.replace(/\s/g, ''), 'hex');
+    // 按 host:port 复用 TCP 连接。
+    ipcMain.handle('send-tcp-command', (event, command) => {
+        const message = prepareMessage(event, command);
         const key = `${command.ip}:${command.port}`;
         let client = tcpClients.get(key);
-
-        return new Promise((resolve, reject) => {
-            const sendOnSocket = (socket) => {
-                socket.write(message, (err) => {
-                    if (err) {
-                        win.webContents.send('log-message',
-                            `发送 TCP 命令到 ${key} 失败: ${err.message}`, 'error');
-                        reject(err);
-                    } else {
-                        resolve();
-                    }
-                });
-            };
-
-            if (client && !client.destroyed) {
-                return sendOnSocket(client);
-            }
-
-            // 建立新连接
+        if (!client || !client.writable || client.destroyed) {
             client = net.createConnection({ host: command.ip, port: command.port });
             tcpClients.set(key, client);
-
-            const onError = (err) => {
-                tcpClients.delete(key);
-                win.webContents.send('log-message',
-                    `TCP 连接 ${key} 失败: ${err.message}`, 'error');
-                reject(err);
-            };
-            const onTimeout = () => {
-                tcpClients.delete(key);
-                win.webContents.send('log-message',
-                    `TCP 连接 ${key} 超时。`, 'error');
-                reject(new Error('TCP connection timeout.'));
-            };
-
-            client.setTimeout(5000, onTimeout);
-            client.once('error', onError);
-            client.once('connect', () => {
-                client.removeListener('error', onError);
-                client.on('error', (err) => {
-                    tcpClients.delete(key);
-                    win.webContents.send('log-message',
-                        `TCP 连接 ${key} 错误: ${err.message}`, 'error');
-                });
-                client.on('close', () => tcpClients.delete(key));
-                sendOnSocket(client);
+            // 仅限制建连时间。已连接的设备可能长时间静默后再上报。
+            client.setTimeout(5000, () => client.destroy(new Error('连接超时')));
+            client.once('connect', () => client.setTimeout(0));
+            client.on('data', (chunk) => receive('TCP', chunk, key, client.localPort));
+            client.on('error', (err) => {
+                if (!win.isDestroyed()) {
+                    win.webContents.send('log-message', `TCP 连接 ${key} 错误: ${err.message}`, 'error');
+                }
             });
+            client.once('close', () => {
+                if (tcpClients.get(key) === client) tcpClients.delete(key);
+            });
+        }
+        // net.Socket 在建连期间按调用顺序排队，首条命令也立即入队。
+        return new Promise((resolve, reject) => {
+            client.write(message, err => err ? reject(err) : resolve({ time: Date.now() }));
         });
     });
 
@@ -272,24 +199,27 @@ const createWindow = () => {
     /**
      * 处理导出命令的请求
      */
-    ipcMain.handle('export-commands', async (event, commandsData) => {
+    const saveText = async (event, data, options) => {
         if (!isTrustedSender(event)) return { success: false, error: '非法调用来源' };
-        const { canceled, filePath } = await dialog.showSaveDialog({
-            title: '导出命令配置',
-            defaultPath: 'net-cmd-config.json',
-            filters: [{ name: 'JSON Files', extensions: ['json'] }]
-        });
-
-        if (!canceled && filePath) {
-            try {
-                await fs.writeFile(filePath, commandsData);
-                return { success: true };
-            } catch (error) {
-                return { success: false, error: error.message };
-            }
+        const { canceled, filePath } = await dialog.showSaveDialog(win, options);
+        if (canceled || !filePath) return { success: false, canceled: true };
+        try {
+            await fs.writeFile(filePath, data, 'utf8');
+            return { success: true };
+        } catch (error) {
+            return { success: false, error: error.message };
         }
-        return { success: false, error: '用户取消了操作' };
-    });
+    };
+    ipcMain.handle('export-commands', (event, data) => saveText(event, data, {
+        title: '导出命令配置',
+        defaultPath: 'net-cmd-config.json',
+        filters: [{ name: 'JSON Files', extensions: ['json'] }]
+    }));
+    ipcMain.handle('export-log', (event, data) => saveText(event, data, {
+        title: '导出当前日志',
+        defaultPath: `net-cmd-log-${Date.now()}.json`,
+        filters: [{ name: 'JSON Files', extensions: ['json'] }]
+    }));
 
     /**
      * 处理导入命令的请求
@@ -313,6 +243,16 @@ const createWindow = () => {
         }
         return { success: false, error: '用户取消了操作' };
     });
+
+    win.once('closed', () => {
+        for (const socket of tcpClients.values()) socket.destroy();
+        if (udpServer) udpServer.close();
+        udpClient.close();
+        for (const channel of ['start-udp-server', 'stop-udp-server', 'send-udp-command',
+            'send-tcp-command', 'export-commands', 'export-log', 'import-commands']) {
+            ipcMain.removeHandler(channel);
+        }
+    });
 };
 
 // --- 应用生命周期管理 ---
@@ -329,8 +269,6 @@ app.whenReady().then(() => {
 
 app.on('window-all-closed', () => {
     if (process.platform !== 'darwin') {
-        if (udpServer) udpServer.close();
-        if (udpClient) udpClient.close();
         app.quit();
     }
 });

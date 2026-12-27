@@ -31,3 +31,16 @@ button, input, textarea {
     border-color: #4f46e5; /* indigo-600 */
     color: #4f46e5; /* indigo-600 */
 }
+#log-container {
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+#log-container [data-id] {
+    border-top: 1px solid #334155;
+    padding: 0.35rem 0;
+}
+#log-container span { color: #94a3b8; }
+.log-sent { color: #86efac; }
+.log-recv { color: #93c5fd; }
+.log-error { color: #fca5a5; }
+.log-info { color: #cbd5e1; }
