@@ -5,7 +5,6 @@
  * @file 预加载脚本
  * @module preload
  * @author jinbilianshao
- * @version 1.1.0
  * @license MIT
  */
 
@@ -44,6 +43,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     exportCommands: (commandsData) => ipcRenderer.invoke('export-commands', commandsData),
     exportProfile: data => ipcRenderer.invoke('export-profile', data),
     importProfile: () => ipcRenderer.invoke('import-commands', true),
+    version: process.argv.find(arg => arg.startsWith('--netcmd-version='))?.split('=')[1],
+    deviceState: reset => ipcRenderer.invoke('device-state', reset),
     configureReply: config => ipcRenderer.invoke('configure-reply', config),
     onAutoReply: callback => {
         const handler = (_event, data) => callback(data);

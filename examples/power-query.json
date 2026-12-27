@@ -1,0 +1,102 @@
+{
+  "version": 2,
+  "name": "电源查询",
+  "request": [
+    {
+      "name": "帧头",
+      "size": 1,
+      "kind": "fixed",
+      "value": "AA"
+    },
+    {
+      "name": "长度",
+      "size": 2,
+      "kind": "length",
+      "order": "be"
+    },
+    {
+      "name": "设备地址",
+      "size": 4,
+      "kind": "data",
+      "value": "00 00 00 01"
+    },
+    {
+      "name": "命令字",
+      "size": 1,
+      "kind": "fixed",
+      "value": "01"
+    },
+    {
+      "name": "校验",
+      "size": 1,
+      "kind": "check",
+      "algorithm": "xor",
+      "order": "be",
+      "range": "field",
+      "startField": "命令字"
+    },
+    {
+      "name": "帧尾",
+      "size": 1,
+      "kind": "fixed",
+      "value": "55"
+    }
+  ],
+  "response": [
+    {
+      "name": "帧头",
+      "size": 1,
+      "kind": "fixed",
+      "value": "AA"
+    },
+    {
+      "name": "长度",
+      "size": 2,
+      "kind": "length",
+      "order": "be"
+    },
+    {
+      "name": "设备地址",
+      "size": 4,
+      "kind": "copy",
+      "source": "设备地址"
+    },
+    {
+      "name": "命令字",
+      "size": 1,
+      "kind": "fixed",
+      "value": "81"
+    },
+    {
+      "name": "状态",
+      "size": 1,
+      "kind": "data",
+      "value": "00"
+    },
+    {
+      "name": "校验",
+      "size": 1,
+      "kind": "check",
+      "algorithm": "xor",
+      "order": "be",
+      "range": "field",
+      "startField": "命令字"
+    },
+    {
+      "name": "帧尾",
+      "size": 1,
+      "kind": "fixed",
+      "value": "55"
+    }
+  ],
+  "state": {
+    "device": "设备地址",
+    "bindings": [
+      {
+        "key": "电源",
+        "source": "",
+        "target": "状态"
+      }
+    ]
+  }
+}

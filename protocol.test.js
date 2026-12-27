@@ -101,3 +101,82 @@ test('随附模板能直接使用并回填地址和序号', () => {
     expect(P.hex(reply.slice(7, 9))).toBe('FF 00');
     expect(other.response.mismatch(reply, different)).toBe('');
 });
+
+describe('设备状态与批量联调', () => {
+    const get1 = P.parse('AA000A00000001010155');
+    const get2 = P.parse('AA000A00000002010155');
+    const set1 = P.parse('AA000B0000000102010355');
+
+    test('联动示例随包发布，状态按地址隔离，响应先取值再校验', () => {
+        const profiles = [require('./examples/power-query.json'), require('./examples/power-set.json')];
+        expect(profiles).toEqual(P.stateExamples());
+        const run = P.responder(profiles);
+        expect(run(get1).reply[8]).toBe(0);
+        expect(P.hex(run(set1).reply)).toBe('AA 00 0B 00 00 00 01 82 01 83 55');
+        expect(P.hex(run(get1).reply)).toBe('AA 00 0B 00 00 00 01 81 01 80 55');
+        expect(run(get2).reply[8]).toBe(0);
+        expect(run.snapshot()).toEqual([{ address: '00 00 00 01', key: '电源', value: '01' }]);
+        expect(P.responder(profiles)(get1).reply[8]).toBe(0);
+        run.reset();
+        expect(run(get1).reply[8]).toBe(0);
+        expect(run.snapshot()).toEqual([]);
+    });
+
+    test('校验错误、规则冲突和响应循环均不能改写变量', () => {
+        const [read, write] = P.stateExamples();
+        const run = P.responder([read, write]);
+        const bad = set1.slice();
+        bad[9] = 0;
+        expect(run(bad)).toBeNull();
+        expect(run.snapshot()).toEqual([]);
+        const ambiguous = P.responder([write, write]);
+        expect(ambiguous(set1).error).toMatch(/多条/);
+        expect(ambiguous.snapshot()).toEqual([]);
+        write.response[3].value = '02';
+        const cycle = P.responder([write]);
+        expect(cycle(set1).error).toMatch(/循环/);
+        expect(cycle.snapshot()).toEqual([]);
+    });
+
+    test('支持只写绑定和非零默认值，同地址的变量独立', () => {
+        const [read, write] = P.stateExamples();
+        read.response[4].value = '02';
+        write.state.bindings[0].target = '';
+        write.state.bindings.push({ key: '命令', source: '命令字', target: '' });
+        const run = P.responder([read, write]);
+        expect(run(get1).reply[8]).toBe(2);
+        run(set1);
+        expect(run(get1).reply[8]).toBe(1);
+        expect(run.snapshot().map(e => e.value)).toEqual(['01', '02']);
+    });
+
+    test('拒绝无效的设备字段、变量宽度、来源和不一致的初始值', () => {
+        const [a, b] = P.stateExamples();
+        b.response[4].value = 'FF';
+        expect(() => P.responder([a, b])).toThrow(/初始值/);
+        a.state.bindings[0].source = '设备地址';
+        expect(() => P.compile(a)).toThrow(/宽度/);
+        a.state.bindings[0].source = '未知';
+        expect(() => P.compile(a)).toThrow(/来源/);
+        a.state.device = '长度';
+        expect(() => P.compile(a)).toThrow(/地址/);
+        a.version = 1;
+        expect(() => P.compile(a)).toThrow(/版本 2/);
+    });
+
+    test('离线模式区分断言、仅展示和失败，格式错误的步骤不执行', () => {
+        const results = P.runScenario(P.stateExamples(), [
+            P.hex(set1) + ' => 0',
+            P.hex(get1) + ' => AA000B0000000181008155',
+            P.hex(set1),
+            P.hex(get1) + ' => 00',
+            'FF'
+        ].join('\n'));
+        expect(results[0].error).toMatch(/完整/);
+        expect(results[1]).toMatchObject({ checked: true, error: '' });
+        expect(results[2].checked).toBe(false);
+        expect(results[3].error).toMatch(/预期/);
+        expect(results[3].actual).toContain('81 01 80');
+        expect(results[4].error).toMatch(/没有匹配/);
+    });
+});

@@ -2,7 +2,7 @@
   "name": "net-cmd-register",
   "description": "网络命令注册器，用于测试网口下发不同命令的测试工具。",
   "main": "./main.js",
-  "version": "1.1.4",
+  "version": "1.2.0",
   "author": "liansixin",
   "license": "MIT",
   "build": {
@@ -27,12 +27,15 @@
       "target": [
         {
           "target": "nsis",
-          "arch": ["ia32", "x64"]
+          "arch": [
+            "ia32",
+            "x64"
+          ]
         }
       ]
     },
     "linux": {
-      "icon": "./icons/512x512.png", 
+      "icon": "./icons/512x512.png",
       "target": [
         "AppImage",
         "deb",

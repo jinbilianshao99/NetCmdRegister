@@ -107,12 +107,13 @@
         }
 
         const checkBytes = (f, bytes) => integer(checksum(f.algorithm, bytes.subarray(f.start, f.end + 1)), f);
-        function build(input) {
+        function build(input, overrides = []) {
             const bytes = base.slice();
             for (const f of copies) {
                 if (!input || input.length !== request.size) throw new Error('缺少完整请求帧');
                 bytes.set(input.subarray(f.sourceOffset, f.sourceOffset + f.size), f.offset);
             }
+            for (const { offset, value } of overrides) bytes.set(value, offset);
             for (const f of checks) bytes.set(checkBytes(f, bytes), f.offset);
             return bytes;
         }
@@ -136,30 +137,131 @@
         return { size, fields, build, mismatch, matches };
     }
 
+    function compileState(state, request, response) {
+        if (!Array.isArray(state?.bindings) || !state.bindings.length || state.bindings.length > 16) {
+            throw new Error('每条规则需要 1 至 16 个状态变量');
+        }
+        const device = request.fields.find(f => f.name === state.device && ['fixed', 'data'].includes(f.kind));
+        if (!device || device.size > 32) throw new Error('请在设备状态中选择请求地址字段，最多 32 字节');
+        const keys = new Set();
+        const targets = new Set();
+        const bindings = state.bindings.map(({ key, source, target }) => {
+            if (typeof key !== 'string' || !key.trim() || key !== key.trim() || key.length > 32 || keys.has(key)) {
+                throw new Error('状态变量名须为 1 至 32 个字符，不能重复或带首尾空格');
+            }
+            keys.add(key);
+            const from = request.fields.find(f => f.name === source && ['fixed', 'data'].includes(f.kind));
+            const to = response.fields.find(f => f.name === target && f.kind === 'data');
+            if ((!from && !to) || (source && !from) || (target && !to)) {
+                throw new Error(key + ' 需要有效的请求来源或响应数据项');
+            }
+            if (to && targets.has(target)) throw new Error(target + ' 只能绑定一个状态变量');
+            if (to) targets.add(target);
+            const width = (from || to).size;
+            if (width > 64 || (to && width !== to.size)) throw new Error(key + ' 的读写宽度必须一致且不超过 64 字节');
+            return { key, from, to, width };
+        });
+        return { device, bindings };
+    }
+
     function compile(profile) {
-        if (profile?.version !== 1 || typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 48) {
-            throw new Error('请使用版本 1 的模板，名称为 1 至 48 个字符');
+        if (![1, 2].includes(profile?.version) || typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 48) {
+            throw new Error('请使用版本 1 或 2 的模板，名称为 1 至 48 个字符');
         }
         const request = compileFrame(profile.request);
         const response = compileFrame(profile.response, request);
-        return { name: profile.name, request, response };
+        if (profile.version === 1 && profile.state != null) throw new Error('设备状态需要版本 2 模板');
+        const state = profile.version === 2 ? compileState(profile.state, request, response) : null;
+        return { name: profile.name, request, response, state };
     }
 
+    // 会话内按地址和变量名共享状态。先计算候选值，再通过循环检查，最后统一提交。
     function responder(profiles) {
         if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32) throw new Error('请选择 1 至 32 条规则');
         const rules = profiles.map(compile);
+        const schema = new Map();
+        const memory = new Map();
         for (const rule of rules) {
             if (!rule.request.fields.some(f => f.kind === 'fixed')) throw new Error(rule.name + ' 请求至少需要一个固定字段');
+            if (!rule.state) continue;
+            for (const { key, width, to } of rule.state.bindings) {
+                const addrSize = rule.state.device.size;
+                const prior = schema.get(key);
+                const initial = to && hex(to.bytes);
+                if (prior && (prior.width !== width || prior.addrSize !== addrSize ||
+                    (initial && prior.initial && initial !== prior.initial))) {
+                    throw new Error(key + ' 在不同规则中的地址宽度、变量宽度或初始值不一致');
+                }
+                schema.set(key, { width, addrSize, initial: initial || prior?.initial });
+            }
         }
-        return bytes => {
+        function respond(bytes) {
             const matches = rules.filter(r => r.request.matches(bytes));
             if (!matches.length) return null;
             if (matches.length > 1) return { error: '多条请求规则同时命中，已跳过应答' };
             const rule = matches[0];
-            const reply = rule.response.build(bytes);
+            const updates = [];
+            const overrides = [];
+            if (rule.state) {
+                const { device, bindings } = rule.state;
+                const address = hex(bytes.subarray(device.offset, device.offset + device.size));
+                for (const { key, from, to } of bindings) {
+                    const id = address + ':' + key;
+                    const value = from
+                        ? Uint8Array.from(bytes.subarray(from.offset, from.offset + from.size))
+                        : memory.get(id)?.value || to.bytes;
+                    if (from) updates.push({ id, address, key, value });
+                    if (to) overrides.push({ offset: to.offset, value });
+                }
+                if (memory.size + updates.filter(u => !memory.has(u.id)).length > 1024) {
+                    return { error: '已达到 1024 个地址与变量组合，请重置设备状态' };
+                }
+            }
+            const reply = rule.response.build(bytes, overrides);
             if (rules.some(r => r.request.matches(reply))) return { error: '响应也符合请求规则，为避免循环已跳过' };
+            for (const change of updates) memory.set(change.id, change);
             return { name: rule.name, reply };
-        };
+        }
+        respond.snapshot = () => Array.from(memory.values(), ({ address, key, value }) => ({ address, key, value: hex(value) }));
+        respond.reset = () => memory.clear();
+        return respond;
+    }
+
+    function runScenario(profiles, text) {
+        const route = responder(profiles);
+        const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
+        if (!lines.length || lines.length > 200) throw new Error('请输入 1 至 200 条请求');
+        return lines.map(line => {
+            try {
+                const parts = line.split('=>');
+                if (parts.length > 2) throw new Error('每行最多一个 =>');
+                const input = parse(parts[0]);
+                const expected = parts.length === 2 ? hex(parse(parts[1])) : null;
+                const result = route(input);
+                if (!result) throw new Error('没有匹配的请求，请检查长度、固定值与校验');
+                if (result.error) throw new Error(result.error);
+                const actual = hex(result.reply);
+                const error = expected && expected !== actual ? '预期 ' + expected : '';
+                return { name: result.name, actual, error, checked: !!expected };
+            } catch (err) {
+                return { error: err.message };
+            }
+        });
+    }
+
+    function stateExamples() {
+        const query = example();
+        query.version = 2;
+        query.name = '电源查询';
+        query.state = { device: '设备地址', bindings: [{ key: '电源', source: '', target: '状态' }] };
+        const control = example();
+        control.version = 2;
+        control.name = '电源设置';
+        control.request[3].value = '02';
+        control.request.splice(4, 0, { name: '开关', size: 1, kind: 'data', value: '01' });
+        control.response[3].value = '82';
+        control.state = { device: '设备地址', bindings: [{ key: '电源', source: '开关', target: '状态' }] };
+        return [query, control];
     }
 
     function example() {
@@ -182,7 +284,7 @@
         };
     }
 
-    const api = { algorithms, checksum, hex, parse, compileFrame, compile, responder, example };
+    const api = { algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, runScenario };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.Protocol = api;
 })();

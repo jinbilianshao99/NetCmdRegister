@@ -29,7 +29,7 @@
 
     <div class="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 flex-grow w-full">
         <header class="text-center mb-6">
-            <h1 class="text-4xl font-bold text-slate-900">网络命令注册器</h1>
+            <h1 class="text-4xl font-bold text-slate-900">网络命令注册器 <span id="app-version"></span></h1>
             <div class="studio-entry">
                 <span>UDP / TCP 命令调试与回包分析</span>
                 <button id="studio-open">协议模拟台</button>
@@ -233,28 +233,64 @@
                 <button id="save-profile" class="primary">保存模板</button>
                 <button id="delete-profile">删除</button>
                 <span class="hint">改名保存为新模板</span>
-                <button id="reply-mode" class="right">配置 UDP 自动应答</button>
+                <button id="edit-mode" class="right" aria-pressed="true">协议编辑</button>
+                <button id="offline-mode">离线联调</button>
+                <button id="reply-mode">UDP 自动应答</button>
             </div>
         </header>
         <div class="studio-main">
             <section id="reply-panel" hidden>
-                <h3>模拟站控 · UDP 自动应答</h3>
-                <p id="reply-port"></p>
-                <p>选择已保存的请求 / 响应对。仅唯一匹配且校验通过时，从监听端口原路应答。</p>
+                <div class="studio-line">
+                    <h3>选择已保存的规则</h3>
+                    <button id="power-example" class="right">载入电源联动示例</button>
+                </div>
                 <div id="rule-list"></div>
+                <section id="offline-panel" hidden>
+                    <h3>按顺序模拟请求</h3>
+                    <p>每行一条 HEX 请求，可用 <code>=&gt;</code> 追加预期响应。每次运行从初始状态开始，不发网络包。</p>
+                    <textarea id="scenario" rows="5" aria-label="离线测试序列" placeholder="请求 HEX => 预期响应 HEX"></textarea>
+                    <div class="studio-line">
+                        <button id="run-scenario" class="primary">运行测试</button>
+                        <button id="save-scenario">保存序列</button>
+                        <span id="case-summary" role="status"></span>
+                    </div>
+                    <div id="case-results"></div>
+                </section>
+                <section id="online-panel">
+                <p id="reply-port"></p>
+                <p>仅唯一匹配且校验通过时，从监听端口原路应答。</p>
                 <div class="studio-line">
                     <label>允许的对端 IPv4 <input id="reply-peer" value="127.0.0.1"></label>
                     <button id="arm" class="primary">启用应答</button>
                     <button id="disarm">停止应答</button>
                 </div>
                 <p id="active-rules"></p>
-                <p class="hint">关闭模拟台后继续运行。生效的是启用时的配置，修改后请重新启用。停止监听或刷新窗口会清除应答规则。</p>
+                <p class="hint">关闭模拟台后继续运行。修改模板后需重新启用。重新启用、停止应答或刷新窗口会清空状态。</p>
+                <div id="live-state" hidden>
+                    <div class="studio-line">
+                        <h3>已写入的设备状态</h3>
+                        <button id="refresh-state">刷新快照</button>
+                        <button id="reset-state">重置全部状态</button>
+                    </div>
+                    <output id="state-values"></output>
+                </div>
+                </section>
             </section>
+            <section id="editor-panel">
             <nav class="studio-line">
                 <button id="show-request">请求帧</button>
                 <button id="show-response">响应帧</button>
+                <button id="state-mode">设备状态</button>
                 <button id="append-field" class="right">＋ 添加字段</button>
             </nav>
+            <section id="state-panel" hidden>
+                <div class="studio-line">
+                    <label>按请求字段区分设备 <select id="device-field"></select></label>
+                    <button id="add-binding" class="right">＋ 绑定变量</button>
+                </div>
+                <p>同一设备按变量名共享状态。请求写入先于响应读取，未写入时使用响应数据项的 HEX 初值。</p>
+                <div id="bindings"></div>
+            </section>
             <p class="hint">可按字段或字节偏移指定范围，含两端。偏移从 0 开始。留空时长度统计全帧，校验从帧头算到校验位之前。固定值参与匹配，数据项可变。</p>
             <div class="field-scroll">
                 <table>
@@ -280,6 +316,7 @@
                     <button id="decode-frame" class="primary">解析并校验</button>
                 </div>
                 <output id="decode-result"></output>
+            </section>
             </section>
         </div>
         <footer id="studio-status" role="status"></footer>

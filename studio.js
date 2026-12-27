@@ -2,6 +2,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
     const P = window.Protocol;
     const api = window.electronAPI;
     const $ = id => document.getElementById(id);
+    if (api?.version) {
+        $('app-version').textContent = 'v' + api.version;
+        document.title += ' v' + api.version;
+    }
     const storageKey = 'netCmdProtocolProfiles.v1';
     const types = { fixed: '固定值', data: '数据项', length: '自动长度', check: '校验' };
     let draft = P.example();
@@ -9,6 +13,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
     let saved = [];
     let dirty = false;
     let active = '';
+    let activeHasState = false;
     const selected = new Set();
 
     const status = (text = '', error = false) => {
@@ -34,19 +39,29 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         status('本地协议模板无法读取：' + err.message, true);
     }
 
+    function simulateOnce(bytes) {
+        if (!draft.state) return P.compile(draft).response.build(bytes);
+        const result = P.responder([draft])(bytes);
+        if (!result || result.error) throw new Error(result?.error || '请求与当前规则不匹配');
+        return result.reply;
+    }
+
     const current = () => {
         const request = P.compileFrame(draft.request);
         if (side === 'request') return { frame: request, bytes: request.build() };
+        if (draft.state) return { frame: P.compile(draft).response, bytes: simulateOnce(request.build()) };
         const frame = P.compileFrame(draft.response, request);
         return { frame, bytes: frame.build(request.build()) };
     };
 
     function preview() {
         $('decode-result').textContent = '';
-        $('preview-label').textContent = side === 'request' ? '请求帧预览' : '响应帧预览 · 使用当前请求值';
+        $('preview-label').textContent = side === 'request' ? '请求帧预览'
+            : draft.state ? '响应帧预览 · 按初始状态试算' : '响应帧预览 · 使用当前请求值';
         const output = $('frame-hex');
         try {
             const { bytes, frame } = current();
+            if (draft.state) P.compile(draft);
             for (const [index, f] of frame.fields.entries()) {
                 if (['check', 'length'].includes(f.kind)) {
                     const cell = $('field-rows').rows[index].cells[5];
@@ -125,6 +140,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             }
             const fieldName = input(1, 'name', '字段名');
             fieldName.onchange = () => {
+                renderBindings();
                 // 重命名后保留未解析的引用并提示用户重新选择，避免悄悄改变校验范围。
                 for (const select of body.querySelectorAll('select[data-boundary]')) {
                     const index = select.closest('tr').sectionRowIndex;
@@ -181,6 +197,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             button('↓', '下移', i === rows.length - 1, () => rows.splice(i + 1, 0, ...rows.splice(i, 1)));
             button('×', '删除', rows.length === 1, () => rows.splice(i, 1));
         });
+        renderBindings();
         refreshOffsets();
         preview();
     }
@@ -195,7 +212,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             const box = document.createElement('input');
             box.type = 'checkbox';
             box.checked = selected.has(profile.name);
-            box.onchange = () => box.checked ? selected.add(profile.name) : selected.delete(profile.name);
+            box.onchange = () => {
+                if (box.checked) selected.add(profile.name);
+                else selected.delete(profile.name);
+                restoreCases();
+            };
             label.append(box, ' ' + profile.name);
             $('rule-list').append(label);
         }
@@ -204,6 +225,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
 
     function load(profile, imported = false) {
         if (dirty && !confirm('放弃当前未保存的修改？')) return;
+        setMode('edit');
         draft = window.structuredClone(profile);
         dirty = imported;
         $('profile-name').value = draft.name;
@@ -216,6 +238,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         localStorage.setItem(storageKey, JSON.stringify(profiles));
         saved = profiles;
         renderLibrary();
+        restoreCases();
     }
 
     $('profile-name').value = draft.name;
@@ -306,7 +329,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         const issue = frame.mismatch(bytes, side === 'response' ? P.compileFrame(draft.request).build() : undefined);
         if (issue) throw new Error(issue);
         const parts = frame.fields.map(f => f.name + ' = ' + P.hex(bytes.subarray(f.offset, f.offset + f.size)));
-        if (side === 'request') parts.push('模拟响应 → ' + P.hex(P.compile(draft).response.build(bytes)));
+        if (side === 'request') parts.push('模拟响应 → ' + P.hex(simulateOnce(bytes)));
         output.textContent = parts.join('\n');
         output.scrollIntoView({ block: 'nearest' });
         status('校验通过' + (side === 'response' ? '，取请求值字段按当前请求核对' : '，仅本地试算'));
@@ -317,6 +340,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         $('quick-stop').hidden = !text;
         $('quick-stop').textContent = '停止自动应答 · ' + text;
         $('active-rules').textContent = text ? '运行中 · ' + text : '当前未启用自动应答';
+        $('live-state').hidden = !text || !activeHasState;
+        $('state-values').textContent = '尚无写入记录，查询使用模板初始值。';
         $('disarm').disabled = !text;
         $('arm').textContent = text ? '重新启用' : '启用应答';
     }
@@ -324,19 +349,188 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         $('reply-port').textContent = port() ? '本地监听端口 ' + port() : '请先回主界面启动 UDP 监听';
         $('arm').disabled = !port();
     }
-    action('reply-mode', () => {
-        updatePort();
-        $('reply-panel').hidden = !$('reply-panel').hidden;
+    function renderBindings() {
+        const sourceFields = draft.request.filter(f => ['data', 'fixed'].includes(f.kind) && f.name);
+        const targets = draft.response.filter(f => f.kind === 'data' && f.name);
+        const config = draft.state;
+        const device = $('device-field');
+        function options(select, fields, empty, value) {
+            select.replaceChildren(new window.Option(empty, ''));
+            for (const f of fields) select.add(new window.Option(f.name + ' · ' + f.size + ' B', f.name));
+            if (value && !fields.some(f => f.name === value)) select.add(new window.Option('已失效 · ' + value, value));
+            select.value = value || '';
+        }
+        options(device, sourceFields, '选择地址字段', config ? config.device : '设备地址');
+        device.onchange = () => {
+            if (!config) return;
+            config.device = device.value;
+            changed();
+        };
+        $('state-mode').textContent = config ? '设备状态 · ' + config.bindings.length : '设备状态';
+        $('bindings').replaceChildren();
+        if (!config) return;
+        for (const [i, item] of config.bindings.entries()) {
+            const row = document.createElement('div');
+            row.className = 'binding-row';
+            const key = document.createElement('input');
+            key.value = item.key;
+            key.maxLength = 32;
+            key.placeholder = '变量名';
+            key.setAttribute('aria-label', '变量名称');
+            key.oninput = () => { item.key = key.value; changed(); };
+            const source = document.createElement('select');
+            source.setAttribute('aria-label', '请求写入字段');
+            options(source, sourceFields, '不写入', item.source);
+            source.onchange = () => { item.source = source.value; changed(); };
+            const target = document.createElement('select');
+            target.setAttribute('aria-label', '响应读取字段');
+            options(target, targets, '不读取', item.target);
+            target.onchange = () => { item.target = target.value; changed(); };
+            const remove = document.createElement('button');
+            remove.textContent = '删除绑定';
+            remove.onclick = () => {
+                config.bindings.splice(i, 1);
+                if (!config.bindings.length) {
+                    delete draft.state;
+                    draft.version = 1;
+                }
+                changed(true);
+            };
+            row.append('请求写入', source, '变量', key, '响应读取', target, remove);
+            $('bindings').append(row);
+        }
+    }
+
+    action('state-mode', () => {
+        $('state-panel').hidden = !$('state-panel').hidden;
+        $('state-mode').setAttribute('aria-pressed', String(!$('state-panel').hidden));
+        renderBindings();
+    });
+    action('add-binding', () => {
+        if (draft.state?.bindings.length >= 16) throw new Error('最多绑定 16 个变量');
+        draft.version = 2;
+        draft.state ??= { device: $('device-field').value, bindings: [] };
+        draft.state.bindings.push({ key: '', source: '', target: '' });
+        changed(true);
+        $('bindings').lastElementChild.querySelector('input').focus();
+    });
+
+    const chosen = () => saved.filter(p => selected.has(p.name));
+    const caseKey = () => 'netCmdCases.' + JSON.stringify([...selected].sort());
+    function clearResults() {
+        $('case-summary').textContent = '';
+        $('case-results').replaceChildren();
+    }
+    const caseDrafts = new Map();
+    function restoreCases() {
+        clearResults();
+        $('scenario').value = caseDrafts.get(caseKey()) ?? localStorage.getItem(caseKey()) ?? '';
+    }
+    $('scenario').oninput = () => {
+        caseDrafts.set(caseKey(), $('scenario').value);
+        clearResults();
+    };
+    action('save-scenario', () => {
+        if (!selected.size) throw new Error('请先勾选规则');
+        localStorage.setItem(caseKey(), $('scenario').value);
+        status('已按勾选的规则组合保存到本机，重新勾选同一组合时恢复');
+    });
+
+    const demoText = [
+        'AA 00 0A 00 00 00 01 01 01 55 => AA 00 0B 00 00 00 01 81 00 81 55',
+        'AA 00 0B 00 00 00 01 02 01 03 55 => AA 00 0B 00 00 00 01 82 01 83 55',
+        'AA 00 0A 00 00 00 01 01 01 55 => AA 00 0B 00 00 00 01 81 01 80 55',
+        'AA 00 0A 00 00 00 02 01 01 55 => AA 00 0B 00 00 00 02 81 00 81 55'
+    ].join('\n');
+    action('power-example', () => {
+        const next = saved.slice();
+        const names = [];
+        for (const profile of P.stateExamples()) {
+            const base = profile.name;
+            let n = 1;
+            while (next.some(p => p.name === profile.name && JSON.stringify(p) !== JSON.stringify(profile))) {
+                profile.name = base + ' (' + (++n) + ')';
+            }
+            if (!next.some(p => p.name === profile.name)) next.push(profile);
+            names.push(profile.name);
+        }
+        selected.clear();
+        names.forEach(name => selected.add(name));
+        persist(next);
+        if (!$('scenario').value || $('scenario').value === demoText || confirm('替换当前电源测试序列为示例？已保存的序列在手动保存前不会改变。')) {
+            $('scenario').value = demoText;
+            caseDrafts.set(caseKey(), demoText);
+        }
+        clearResults();
+        if (!$('offline-panel').hidden) status('已选中电源示例。依次查询、开机、复查，再检查另一台设备。');
+        else status('已选中电源示例，点击启用应答后生效');
+    });
+
+    action('run-scenario', () => {
+        clearResults();
+        const results = P.runScenario(chosen(), $('scenario').value);
+        let passed = 0;
+        let failed = 0;
+        for (const [i, result] of results.entries()) {
+            if (result.error) failed++;
+            else if (result.checked) passed++;
+            const row = document.createElement('div');
+            row.className = 'case-row';
+            const badge = document.createElement('strong');
+            badge.textContent = result.error ? '失败' : result.checked ? '通过' : '未断言';
+            badge.className = result.error ? 'failed' : result.checked ? 'passed' : 'unchecked';
+            const title = document.createElement('span');
+            title.textContent = (i + 1) + ' · ' + (result.name || '请求');
+            const description = document.createElement('code');
+            description.textContent = [result.actual, result.error].filter(Boolean).join('\n');
+            row.append(badge, title, description);
+            $('case-results').append(row);
+        }
+        $('case-summary').textContent = `${passed} 通过 · ${failed} 失败 · ${results.length - passed - failed} 未断言`;
+        status('离线测试已完成，未影响正在运行的 UDP 会话');
+    });
+
+    async function refreshState(reset = false) {
+        if (!active) return;
+        const entries = await api.deviceState(reset);
+        $('state-values').textContent = entries.map(e => e.address + '  ·  ' + e.key + ' = ' + e.value).join('\n')
+            || '尚无写入记录，查询使用模板初始值。';
+    }
+    action('refresh-state', () => refreshState());
+    action('reset-state', async () => {
+        if (!confirm('将运行中所有设备的变量恢复为模板初值？')) return;
+        await refreshState(true);
+        log('已重置 UDP 模拟设备状态');
+    });
+
+    function setMode(mode) {
+        for (const key of ['edit', 'offline', 'reply']) {
+            $(key + '-mode').setAttribute('aria-pressed', String(key === mode));
+        }
+        $('editor-panel').hidden = mode !== 'edit';
+        $('reply-panel').hidden = mode === 'edit';
+        $('offline-panel').hidden = mode !== 'offline';
+        $('online-panel').hidden = mode !== 'reply';
         $('studio').querySelector('.studio-main').scrollTop = 0;
+        status(dirty ? '编辑中的模板尚未保存，联调使用已保存的规则' : '');
+    }
+    action('edit-mode', () => setMode('edit'));
+    action('offline-mode', () => setMode('offline'));
+    action('reply-mode', async () => {
+        setMode('reply');
+        updatePort();
+        await refreshState();
     });
     action('arm', async () => {
         if (dirty) throw new Error('请先保存当前修改，或切换到已保存的模板');
-        const profiles = saved.filter(p => selected.has(p.name));
+        const profiles = chosen();
+        if (active && activeHasState && !confirm('重新启用将重置所有设备状态，继续吗？')) return;
         const peer = $('reply-peer').value.trim();
         const local = port();
         if (!profiles.length) throw new Error('请勾选至少一个已保存的模板');
         await api.configureReply({ peer, profiles, port: local });
         const text = local + ' ← ' + peer + ' · ' + profiles.map(p => p.name).join('、');
+        activeHasState = profiles.some(p => !!p.state);
         showActive(text);
         status('UDP 自动应答已启用');
         log('启用 UDP 自动应答 · ' + text);
@@ -359,6 +553,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         updatePort();
         renderFields();
         $('studio').showModal();
+        if (!$('online-panel').hidden && !$('reply-panel').hidden) return refreshState();
     });
     action('studio-close', () => $('studio').close());
     renderLibrary();

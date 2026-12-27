@@ -4,7 +4,6 @@
  * * @file 渲染进程主脚本
  * @module renderer
  * @author jinbilianshao
- * @version 1.8.1
  * @license MIT
  */
 

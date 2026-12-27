@@ -155,6 +155,38 @@ async function testWindow(win) {
     peer.send(query, port, host);
     await delay(100);
     assert.equal(packets.length, 1);
+    // 同一地址设置后再查询，另一地址保持初值。离线批测与在线状态隔离。
+    assert.equal(await evaluate("textOf('app-version')"), 'v' + require('./package.json').version);
+    await evaluate("clickId('studio-open'); clickId('offline-mode'); clickId('power-example'); clickId('run-scenario')");
+    assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
+    await evaluate("clickId('save-scenario'); clickId('reply-mode'); clickId('arm')");
+    await until("textOf('active-rules').includes('电源查询')");
+    const exchange = async (hex, expected) => {
+        const rx = once(peer, 'message');
+        peer.send(Buffer.from(hex, 'hex'), port, host);
+        const [reply, source] = await rx;
+        assert.equal(source.port, port);
+        assert.equal(reply.toString('hex'), expected);
+    };
+    await exchange('aa000b0000000102010355', 'aa000b0000000182018355');
+    await evaluate("clickId('refresh-state')");
+    await until("textOf('state-values').includes('00 00 00 01  ·  电源 = 01')");
+    await evaluate("clickId('offline-mode'); clickId('run-scenario')");
+    assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
+    await exchange('aa000a00000001010155', 'aa000b0000000181018055');
+    await exchange('aa000a00000002010155', 'aa000b0000000281008155');
+    await evaluate('window.electronAPI.deviceState(true)');
+    await exchange('aa000a00000001010155', 'aa000b0000000181008155');
+    await evaluate("clickId('reply-mode'); clickId('disarm')");
+    await until("document.getElementById('quick-stop').hidden");
+    await evaluate(`
+        const library = document.getElementById('profile-list');
+        library.value = '电源设置';
+        library.dispatchEvent(new Event('change'));
+        clickId('state-mode');
+    `);
+    assert.equal(await evaluate("document.querySelector('.binding-row input').value"), '电源');
+    await evaluate("clickId('studio-close')");
     await evaluate("clickId('studio-open'); clickId('import-profile')");
     await until("textOf('studio-status').includes('已载入')");
     await evaluate("clickId('show-response')");
@@ -182,7 +214,7 @@ const fail = err => {
 setTimeout(() => fail('Electron 测试超时'), 25000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
-        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答通过');
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态与离线联调通过');
         app.exit(0);
     }).catch(fail));
 });

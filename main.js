@@ -9,7 +9,6 @@
  * * @file 主进程入口文件
  * @module main
  * @author jinbilianshao
- * @version 1.1.0
  * @license MIT
  */
 
@@ -36,6 +35,7 @@ const createWindow = () => {
         height: 950,    // 窗口初始高度
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'), // 预加载脚本路径
+            additionalArguments: ['--netcmd-version=' + require('./package.json').version],
             contextIsolation: true // 启用上下文隔离以增强安全性
         }
     });
@@ -61,6 +61,13 @@ const createWindow = () => {
     // 规则只在显式启用的监听会话生效。只能回复数据报的实际来源。
     let simulation = null;
     win.webContents.on('did-start-loading', () => { simulation = null; });
+    ipcMain.handle('device-state', (event, reset) => {
+        if (!isTrustedSender(event) || event.senderFrame !== win.webContents.mainFrame || !simulation) {
+            throw new Error('没有运行中的应答会话');
+        }
+        if (reset === true) simulation.respond.reset();
+        return simulation.respond.snapshot();
+    });
     ipcMain.handle('configure-reply', (event, config) => {
         if (!isTrustedSender(event) || event.senderFrame !== win.webContents.mainFrame) {
             throw new Error('非法调用来源');
@@ -302,7 +309,7 @@ const createWindow = () => {
         if (udpServer) udpServer.close();
         udpClient.close();
         for (const channel of ['start-udp-server', 'stop-udp-server', 'send-udp-command',
-            'send-tcp-command', 'export-commands', 'export-log', 'import-commands', 'configure-reply', 'export-profile']) {
+            'send-tcp-command', 'export-commands', 'export-log', 'import-commands', 'configure-reply', 'device-state', 'export-profile']) {
             ipcMain.removeHandler(channel);
         }
     });
