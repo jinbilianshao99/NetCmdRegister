@@ -300,20 +300,21 @@
         <header>
             <div class="studio-line">
                 <h2 id="studio-title">协议模拟台</h2>
+                <button id="edit-mode" aria-pressed="true">协议编辑</button>
+                <button id="offline-mode">离线联调</button>
+                <button id="trial-mode">UDP 实测</button>
+                <button id="reply-mode">UDP 自动应答</button>
+                <button id="studio-close" class="right">关闭</button>
+            </div>
+            <div class="studio-line" id="template-tools">
                 <select id="profile-list" aria-label="已保存的协议模板"></select>
                 <button id="sample">载入示例</button>
                 <button id="import-profile">导入</button>
                 <button id="export-profile">导出</button>
-                <button id="studio-close" class="right">关闭</button>
-            </div>
-            <div class="studio-line">
-                <input id="profile-name" maxlength="48" placeholder="模板名称" aria-label="模板名称">
+                <input id="profile-name" class="right" maxlength="48" placeholder="模板名称" aria-label="模板名称">
                 <button id="save-profile" class="primary">保存模板</button>
                 <button id="delete-profile">删除</button>
                 <span class="hint">改名保存为新模板</span>
-                <button id="edit-mode" class="right" aria-pressed="true">协议编辑</button>
-                <button id="offline-mode">离线联调</button>
-                <button id="reply-mode">UDP 自动应答</button>
             </div>
         </header>
         <div class="studio-main">
@@ -324,16 +325,57 @@
                     <button id="power-example">载入电源联动示例</button>
                 </div>
                 <div id="rule-list"></div>
-                <section id="offline-panel" hidden>
-                    <h3>按顺序模拟请求</h3>
-                    <p>每行一条 HEX 请求，可用 <code>=&gt;</code> 追加预期响应。每次运行从初始状态开始，不发网络包。</p>
-                    <textarea id="scenario" rows="5" aria-label="离线测试序列" placeholder="请求 HEX => 预期响应 HEX"></textarea>
+                <section id="sequence-panel" hidden>
                     <div class="studio-line">
-                        <button id="run-scenario" class="primary">运行测试</button>
+                        <h3 id="sequence-title">按顺序模拟请求</h3>
+                        <button id="generate-toggle" class="right" aria-expanded="false" aria-controls="generate-panel">从模板生成请求</button>
                         <button id="save-scenario">保存序列</button>
-                        <span id="case-summary" role="status"></span>
                     </div>
-                    <div id="case-results"></div>
+                    <p id="offline-intro">每行一条 HEX 请求，可用 <code>=&gt;</code> 追加预期响应。每次运行从初始状态开始，不发网络包。</p>
+                    <p id="trial-intro" hidden>每行一条请求，逐条发送并等待回包。默认验帧，追加 <code>=&gt; 响应 HEX</code> 比对整帧，追加 <code>=&gt; {"工作模式":"02"}</code> 核对指定数据项。</p>
+                    <div id="generate-panel" hidden>
+                        <div class="studio-line">
+                            <label>已选模板<select id="generate-profile"></select></label>
+                            <label>数量<input type="number" min="1" max="200" id="generate-count" value="1"></label>
+                            <label>递增字段<select id="generate-field"></select></label>
+                            <label>字节序<select id="generate-order"><option value="be">大端</option><option value="le">小端</option></select></label>
+                            <label>核对响应<select id="generate-check"></select></label>
+                            <button id="generate-append" class="right">追加请求</button>
+                        </div>
+                        <div id="generate-expected" class="studio-line" hidden>
+                            <label>预期 HEX<input id="generate-raw" spellcheck="false"></label>
+                            <div id="generate-typed" class="typed-value"></div>
+                        </div>
+                        <p class="hint">从模板初值开始，每条加 1 并重算校验。建议选响应中原样回填的流水号。追加不会发包。</p>
+                    </div>
+                    <textarea id="scenario" rows="4" spellcheck="false" aria-label="联调测试序列" placeholder="请求 HEX => 预期响应 HEX"></textarea>
+                    <div id="offline-panel">
+                        <div class="studio-line">
+                            <button id="run-scenario" class="primary">运行测试</button>
+                            <span id="case-summary" role="status"></span>
+                        </div>
+                        <div id="case-results"></div>
+                    </div>
+                    <div id="trial-panel" hidden>
+                        <div id="trial-target" class="studio-line">
+                            <label>目标 IPv4<input id="trial-ip" maxlength="15" spellcheck="false"></label>
+                            <label>UDP 端口<input type="number" min="1" max="65535" id="trial-port"></label>
+                            <label>超时 (ms)<input type="number" min="50" max="60000" id="trial-timeout" value="1000"></label>
+                            <label>步间等待 (ms)<input type="number" min="0" max="60000" id="trial-interval" value="200"></label>
+                            <label><input type="checkbox" id="trial-halt" checked> 失败即停</label>
+                            <button id="trial-main" class="right" title="重新填入主界面的目标地址与端口">主界面目标</button>
+                            <button id="trial-local" title="使用本机已启动的 UDP 监听端口">本机监听</button>
+                        </div>
+                        <div class="studio-line trial-actions">
+                            <button id="trial-run" class="primary">开始 UDP 实测</button>
+                            <button id="trial-stop" hidden>停止实测</button>
+                            <span id="trial-state" role="status">将实际发包，控制指令可能改变设备状态。</span>
+                            <label class="right" id="trial-filter" hidden><input type="checkbox" id="trial-errors"> 仅看异常</label>
+                            <button id="trial-export" disabled>导出报告 JSON</button>
+                        </div>
+                        <div id="trial-summary"></div>
+                        <div id="trial-results"></div>
+                    </div>
                 </section>
                 <section id="online-panel">
                     <p id="reply-port"></p>
@@ -463,6 +505,7 @@
     <script src="protocol.js"></script>
     <script src="field-editor.js"></script>
     <script src="device-panel.js"></script>
+    <script src="trial-panel.js"></script>
     <script src="studio.js"></script>
     <script src="utils.js"></script>
     <script src="renderer.js"></script>

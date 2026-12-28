@@ -1,0 +1,227 @@
+// 离线和实测共享请求文本。只有明确点击实测并确认后，才把完整序列交给主进程。
+window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, chosen }) => {
+    const $ = id => document.getElementById(id);
+    const P = window.Protocol;
+    const scenario = $('scenario');
+    const profiles = $('generate-profile');
+    const fields = $('generate-field');
+    const results = $('trial-results');
+    const state = $('trial-state');
+    let running = false;
+    let report = null;
+    let total = 0;
+
+    const check = $('generate-check');
+    const raw = $('generate-raw');
+    const expectedField = () => chosen()[profiles.selectedIndex]?.response.find(f => f.name === check.value);
+    function mountExpected() {
+        const f = expectedField();
+        if (!f) return;
+        window.FieldEditor.mount($('generate-typed'), f.view, f.size, raw.value, '预期' + f.name, wire => {
+            raw.value = wire;
+        });
+    }
+    raw.oninput = mountExpected;
+    check.onchange = () => {
+        const f = expectedField();
+        $('generate-expected').hidden = !f;
+        raw.value = f?.value ?? '';
+        mountExpected();
+    };
+
+    function updateFields() {
+        const profile = chosen()[profiles.selectedIndex];
+        check.replaceChildren(new window.Option('不指定数据项', ''));
+        for (const f of profile?.response || []) {
+            if (f.kind === 'data') check.add(new window.Option(f.name, f.name));
+        }
+        check.onchange();
+        fields.replaceChildren(new window.Option('不递增', ''));
+        for (const f of profile?.request || []) {
+            if (f.kind !== 'data' || f.size > 8) continue;
+            const copied = profile.response.some(r => r.kind === 'copy' && r.source === f.name);
+            fields.add(new window.Option(f.name + (copied ? ' · 回填' : ''), f.name));
+        }
+        $('generate-order').disabled = true;
+        $('generate-append').disabled = !profile;
+    }
+    profiles.onchange = updateFields;
+    fields.onchange = () => { $('generate-order').disabled = !fields.value; };
+    function refreshGenerator() {
+        const previous = profiles.value;
+        profiles.replaceChildren(...chosen().map(p => new window.Option(p.name, p.name)));
+        if ([...profiles.options].some(o => o.value === previous)) profiles.value = previous;
+        updateFields();
+    }
+    action('generate-toggle', () => {
+        const panel = $('generate-panel');
+        panel.hidden = !panel.hidden;
+        $('generate-toggle').setAttribute('aria-expanded', String(!panel.hidden));
+        if (!panel.hidden && !profiles.length) status('请先勾选已保存的规则', true);
+    });
+    action('generate-append', () => {
+        const profile = chosen()[profiles.selectedIndex];
+        if (!profile) throw new Error('请先勾选模板');
+        const lines = P.generateRequests(profile, Number($('generate-count').value), fields.value, $('generate-order').value);
+        const f = expectedField();
+        let suffix = '';
+        if (f) {
+            const bytes = P.parse(raw.value);
+            if (bytes.length !== f.size) throw new Error(f.name + ' 预期需要 ' + f.size + ' 字节');
+            suffix = ' => ' + JSON.stringify({ [f.name]: P.hex(bytes) });
+        }
+        const text = [scenario.value.trimEnd(), ...lines.map(line => line + suffix)].filter(Boolean).join('\n');
+        if (text.split('\n').filter(s => s.trim()).length > 200) throw new Error('追加后超过 200 条，原序列已保留');
+        scenario.value = text;
+        scenario.oninput();
+        scenario.scrollTop = scenario.scrollHeight;
+        status('已追加 ' + lines.length + ' 条请求，未发包。');
+    });
+
+    const labels = {
+        passed: '通过', matched: '字段通过', validated: '验帧', mismatch: '不符', invalid: '无效帧',
+        timeout: '超时', cancelled: '中止', error: '错误'
+    };
+    function resultNode(row) {
+        const el = document.createElement('div');
+        el.className = 'case-row';
+        if (row.error || row.ignored) el.classList.add('anomaly');
+        const badge = document.createElement('strong');
+        badge.textContent = labels[row.status];
+        badge.className = row.error ? 'failed' : row.status === 'validated' ? 'validated' : 'passed';
+        const title = document.createElement('span');
+        title.textContent = row.index + ' · ' + row.name + '\n' + row.elapsedMs + ' ms';
+        const body = document.createElement('code');
+        body.textContent = [
+            row.error, row.summary, '发 ' + row.request, row.actual && '收 ' + row.actual,
+            row.expectedFields && '核对 ' + JSON.stringify(row.expectedFields),
+            row.status === 'mismatch' && row.expected && '预期 ' + row.expected,
+            row.ignored && `忽略 ${row.ignored} 帧 · 首帧 ${row.firstRejected.error}`,
+            row.ignored && '首帧 HEX ' + row.firstRejected.rawHex
+        ].filter(Boolean).join('\n');
+        el.append(badge, title, body);
+        return el;
+    }
+
+    api?.onTrialProgress(({ index, name, row, packet }) => {
+        if (packet) return recordLog(packet);
+        if (!running) return;
+        if (row) {
+            results.append(resultNode(row));
+            state.textContent = `已执行 ${row.index} / ${total} · ${labels[row.status]}`;
+        }
+        else state.textContent = `等待响应 · ${index} / ${total} · ${name}`;
+    });
+
+    function renderReport(data) {
+        report = data;
+        const rows = data.results;
+        const { passed, matched, validated, failed, cancelled, timeouts, ignored, meanMs } = data.stats;
+        const counts = [passed + ' 通过', validated + ' 验帧', failed + ' 失败' + (timeouts ? '（含 ' + timeouts + ' 超时）' : '')];
+        if (matched) counts.splice(1, 0, matched + ' 字段通过');
+        if (cancelled) counts.push('1 中止');
+        if (data.skipped) counts.push(data.skipped + ' 未执行');
+        if (ignored) counts.push('忽略 ' + ignored + ' 帧');
+        if (meanMs !== null) counts.push('平均响应 ' + meanMs.toFixed(2) + ' ms');
+        const end = { completed: '已执行完毕', failed: '失败即停', cancelled: '已停止', error: '通信错误' }[data.reason];
+        state.textContent = '上次实测 · ' + data.ip + ':' + data.port + ' · ' + new Date(data.startedAt).toLocaleTimeString('zh-CN') + ' · ' + end;
+        if (data.error) state.textContent += ' · ' + data.error;
+        state.className = failed || cancelled || data.error ? 'issue' : 'success';
+        $('trial-filter').hidden = !rows.some(r => r.error || r.ignored);
+        $('trial-summary').textContent = counts.join('  ·  ');
+        // 以最终报告为准，包含停止时尚在等待的那一步。
+        results.replaceChildren(...rows.map(resultNode));
+        const firstIssue = results.querySelector('.anomaly');
+        if (firstIssue && $('studio').open) firstIssue.scrollIntoView({ block: 'nearest' });
+        log(state.textContent + ' · ' + counts.join(' · '), failed || data.error ? 'error' : 'info');
+    }
+
+    $('trial-errors').onchange = () => {
+        results.classList.toggle('errors-only', $('trial-errors').checked);
+        results.scrollTop = 0;
+    };
+
+    function setRunning(value) {
+        running = value;
+        const locked = [
+            '#studio header button:not(#studio-close)', '#rule-list input', '#station-example', '#power-example',
+            '#generate-toggle', '#save-scenario', '#trial-target input', '#trial-target button', '#scenario'
+        ];
+        for (const el of document.querySelectorAll(locked.join(','))) el.disabled = value;
+        $('generate-panel').inert = value;
+        $('trial-run').hidden = value;
+        $('trial-stop').hidden = !value;
+        $('trial-export').disabled = value || !report;
+    }
+    function setTarget(ip, dest) {
+        $('trial-ip').value = ip;
+        $('trial-port').value = dest;
+    }
+    function useMain() {
+        const t = target();
+        setTarget(t.ip, t.port);
+    }
+    let initialized = false;
+    function open() {
+        if (!initialized) useMain();
+        initialized = true;
+    }
+    action('trial-main', useMain);
+    action('trial-local', () => {
+        if (!port()) throw new Error('请先在主界面启动 UDP 监听，并启用 UDP 自动应答');
+        setTarget('127.0.0.1', port());
+        status('已填入本机端口，请确认已启用匹配的应答规则。实测可能改写模拟设备状态。');
+    });
+    action('trial-run', async () => {
+        if (running || !$('studio').open || $('trial-panel').hidden) return;
+        const config = {
+            profiles: chosen(), text: scenario.value, ip: $('trial-ip').value.trim(), port: Number($('trial-port').value),
+            timeout: Number($('trial-timeout').value), interval: $('trial-interval').valueAsNumber,
+            stopOnFailure: $('trial-halt').checked
+        };
+        const plan = P.planTrial(config.profiles, config.text);
+        total = plan.length;
+        const exact = plan.filter(step => step.expected).length;
+        const partial = plan.filter(step => step.checks).length;
+        P.validateTrialOptions(config);
+        const dest = config.ip + ':' + config.port;
+        const names = [...new Set(plan.map(step => step.name))].join('、');
+        const unlinked = plan.some(step => !step.response.fields.some(f => f.kind === 'copy'));
+        const hint = unlinked ? '\n部分响应未回填请求字段，请注意同类迟到包。' : '';
+        if (!confirm(`向 ${dest} 发送 ${total} 条 UDP 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
+        setRunning(true);
+        status('正在实测，关闭模拟台会停止后续请求。');
+        $('trial-filter').hidden = true;
+        $('trial-errors').checked = false;
+        results.classList.remove('errors-only');
+        state.className = '';
+        state.textContent = '正在连接 ' + dest;
+        results.replaceChildren();
+        $('trial-summary').textContent = '';
+        report = null;
+        try {
+            const data = await api.runTrial(config);
+            renderReport(data);
+            status('通过表示整帧一致，字段通过仅核对指定数据项。所有合格响应均检查帧结构、回填字段和校验。');
+        } catch (err) {
+            state.textContent = '实测未完成';
+            throw err;
+        } finally {
+            setRunning(false);
+        }
+    });
+    async function stop() {
+        if (running) await api.stopTrial();
+    }
+    action('trial-stop', stop);
+    $('studio').addEventListener('close', () => stop().catch(err => log(err.message, 'error')));
+    action('trial-export', async () => {
+        if (!report || running) return;
+        const result = await api.exportTrial(JSON.stringify(report, null, 2));
+        if (result.canceled) return;
+        if (!result.success) throw new Error(result.error);
+        status('已导出 UDP 实测报告');
+    });
+    refreshGenerator();
+    return { open, refreshGenerator };
+};

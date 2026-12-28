@@ -1,4 +1,4 @@
-window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => {
+window.setupProtocolStudio = ({ target, port, latest, send, log, register, recordLog }) => {
     const P = window.Protocol;
     const api = window.electronAPI;
     const $ = id => document.getElementById(id);
@@ -472,6 +472,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
     }
     const caseDrafts = new Map();
     function restoreCases() {
+        trial.refreshGenerator();
         clearResults();
         $('scenario').value = caseDrafts.get(caseKey()) ?? localStorage.getItem(caseKey()) ?? '';
     }
@@ -517,7 +518,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             caseDrafts.set(caseKey(), text);
         }
         clearResults();
-        status('已选中' + name + '示例。' + ($('offline-panel').hidden ? '点击启用应答后生效。' : help));
+        status('已选中' + name + '示例。' + ($('sequence-panel').hidden ? '点击启用应答后生效。' : help));
     }
     action('power-example', () => installExample(P.stateExamples(), demoText, '电源', '依次查询、开机、复查，再检查另一台设备。'));
     action('station-example', () => installExample(P.stationExamples(), stationCases, '站控', '查询 1 号站、切换远程模式、回读，再查询 2 号站。'));
@@ -534,12 +535,12 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             const row = document.createElement('div');
             row.className = 'case-row';
             const badge = document.createElement('strong');
-            badge.textContent = result.error ? '失败' : result.checked ? '通过' : '未断言';
+            badge.textContent = result.error ? '失败' : result.criteria ? '字段通过' : result.checked ? '通过' : '未断言';
             badge.className = result.error ? 'failed' : result.checked ? 'passed' : 'unchecked';
             const title = document.createElement('span');
             title.textContent = (i + 1) + ' · ' + (result.name || '请求');
             const description = document.createElement('code');
-            description.textContent = [result.summary, result.actual, result.error].filter(Boolean).join('\n');
+            description.textContent = [result.summary, result.actual, result.criteria && '核对 ' + JSON.stringify(result.criteria), result.error].filter(Boolean).join('\n');
             row.append(badge, title, description);
             fragment.appendChild(row);
         }
@@ -550,18 +551,26 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
 
     const devices = window.createDevicePanel({ api, action, status, log });
 
+    const trial = window.createTrialPanel({ api, action, status, log, recordLog, target, port, chosen });
     function setMode(mode) {
-        for (const key of ['edit', 'offline', 'reply']) {
+        for (const key of ['edit', 'offline', 'trial', 'reply']) {
             $(key + '-mode').setAttribute('aria-pressed', String(key === mode));
         }
-        $('editor-panel').hidden = mode !== 'edit';
+        $('template-tools').hidden = $('editor-panel').hidden = mode !== 'edit';
         $('reply-panel').hidden = mode === 'edit';
-        $('offline-panel').hidden = mode !== 'offline';
+        $('sequence-panel').hidden = !['offline', 'trial'].includes(mode);
+        $('sequence-title').textContent = mode === 'trial' ? 'UDP 实测序列' : '按顺序模拟请求';
+        $('trial-panel').hidden = $('trial-intro').hidden = mode !== 'trial';
+        $('offline-intro').hidden = $('offline-panel').hidden = mode !== 'offline';
         $('online-panel').hidden = mode !== 'reply';
         $('studio').querySelector('.studio-main').scrollTop = 0;
         status(dirty ? '编辑中的模板尚未保存，联调使用已保存的规则' : '');
     }
     action('edit-mode', () => setMode('edit'));
+    action('trial-mode', () => {
+        if ($('trial-panel').hidden) trial.open();
+        setMode('trial');
+    });
     action('offline-mode', () => setMode('offline'));
     action('reply-mode', async () => {
         setMode('reply');

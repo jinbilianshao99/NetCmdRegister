@@ -264,7 +264,7 @@
                 schema.set(key, item);
             }
         }
-        function respond(bytes) {
+        function respond(bytes, criteria) {
             const candidates = rulesBySize.get(bytes.length);
             if (!candidates) return null;
             let rule = null;
@@ -275,6 +275,8 @@
                 }
             }
             if (!rule) return null;
+            // 离线断言先校验字段定义，错误的用例不能改写后续步骤读取的状态。
+            const checks = summaries && criteria ? fieldChecks(rule.response, criteria) : null;
             const updates = [];
             const overrides = [];
             if (rule.state) {
@@ -307,12 +309,8 @@
             }
             for (const change of updates) memory.set(change.id, change);
             const result = { name: rule.name, reply };
-            if (summaries) {
-                result.summary = rule.response.fields.filter(f => f.view).map(f => {
-                    const raw = hex(reply.subarray(f.offset, f.offset + f.size));
-                    return f.name + ' ' + describeField(raw, f.view);
-                }).join(' · ');
-            }
+            if (checks) result.issue = fieldDifference(checks, reply);
+            if (summaries) result.summary = summarize(rule.response, reply);
             return result;
         }
         respond.snapshot = () => Array.from(memory.values(), ({ address, key, value }) => ({ address, key, value: hex(value) }));
@@ -346,32 +344,136 @@
         return respond;
     }
 
-    function runScenario(profiles, text) {
-        const route = responder(profiles, { summaries: true });
+    function scenarioLines(text) {
         const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
         if (!lines.length || lines.length > 200) throw new Error('请输入 1 至 200 条请求');
-        return lines.map(line => {
+        return lines;
+    }
+
+    function parseStep(line) {
+        const separator = line.indexOf('=>');
+        if (separator < 0) return { input: parse(line), expected: null };
+        const input = parse(line.slice(0, separator));
+        const text = line.slice(separator + 2).trim();
+        if (text.startsWith('{')) {
+            let criteria;
+            try { criteria = JSON.parse(text); }
+            catch { throw new Error('字段预期请用 JSON，例如 {"工作模式":"02"}'); }
+            if (!Object.keys(criteria).length) throw new Error('字段预期不能为空');
+            return { input, criteria, expected: null };
+        }
+        if (text.includes('=>')) throw new Error('每行最多一个 =>');
+        return { input, expected: parse(text) };
+    }
+
+    function fieldChecks(response, criteria) {
+        return Object.entries(criteria).map(([name, value]) => {
+            const field = response.fields.find(f => f.name === name && f.kind === 'data');
+            if (!field) throw new Error(name + ' 不是响应数据项');
+            const bytes = parse(value);
+            if (bytes.length !== field.size) throw new Error(name + ' 预期需要 ' + field.size + ' 字节');
+            return { field, raw: hex(bytes) };
+        });
+    }
+
+    function fieldDifference(checks, bytes) {
+        for (const { field, raw } of checks) {
+            const actual = hex(bytes.subarray(field.offset, field.offset + field.size));
+            if (raw === actual) continue;
+            const show = value => field.view ? describeField(value, field.view) + ' [' + value + ']' : value;
+            return `${field.name} · 偏移 ${field.offset} · 预期 ${show(raw)}，实际 ${show(actual)}`;
+        }
+        return '';
+    }
+
+    function summarize(frame, bytes) {
+        return frame.fields.filter(f => f.view).map(f => {
+            const raw = hex(bytes.subarray(f.offset, f.offset + f.size));
+            return f.name + ' ' + describeField(raw, f.view);
+        }).join(' · ');
+    }
+
+    function difference(expected, actual, frame) {
+        if (!expected) return '';
+        let offset = 0;
+        while (offset < expected.length && expected[offset] === actual[offset]) offset++;
+        if (offset === expected.length && offset === actual.length) return '';
+        const field = frame?.fields.find(f => offset >= f.offset && offset < f.offset + f.size);
+        const prefix = field ? field.name + ' · ' : '';
+        return prefix + `偏移 ${offset} · 预期 ${HEX_TABLE[expected[offset]] ?? '结束'}，实际 ${HEX_TABLE[actual[offset]] ?? '结束'}`;
+    }
+
+    function runScenario(profiles, text) {
+        const route = responder(profiles, { summaries: true });
+        return scenarioLines(text).map(line => {
             try {
-                const parts = line.split('=>');
-                if (parts.length > 2) throw new Error('每行最多一个 =>');
-                const input = parse(parts[0]);
-                const expected = parts.length === 2 ? hex(parse(parts[1])) : null;
-                const result = route(input);
+                const { input, expected, criteria } = parseStep(line);
+                const result = route(input, criteria);
                 if (!result) throw new Error('没有匹配的请求，请检查长度、固定值与校验');
                 if (result.error) throw new Error(result.error);
-                const actual = hex(result.reply);
-                let error = '';
-                if (expected && expected !== actual) {
-                    const want = expected.split(' ');
-                    const got = actual.split(' ');
-                    let offset = 0;
-                    while (offset < want.length && want[offset] === got[offset]) offset++;
-                    error = `偏移 ${offset} · 预期 ${want[offset] ?? '结束'}，实际 ${got[offset] ?? '结束'}\n预期 ${expected}`;
-                }
-                return { name: result.name, actual, error, checked: !!expected, summary: result.summary };
+                const issue = difference(expected, result.reply);
+                const error = issue ? issue + '\n预期 ' + hex(expected) : result.issue || '';
+                return { name: result.name, actual: hex(result.reply), error, checked: !!(expected || criteria), criteria, summary: result.summary };
             } catch (err) {
                 return { error: err.message };
             }
+        });
+    }
+
+    function validateTrialOptions({ ip, port, timeout, interval, stopOnFailure }) {
+        const octets = typeof ip === 'string' ? ip.split('.') : [];
+        if (octets.length !== 4 || octets.some(n => !/^(0|[1-9]\d{0,2})$/.test(n) || Number(n) > 255)
+            || Number(octets[0]) === 0 || Number(octets[0]) >= 224) {
+            throw new Error('请指定单个设备的 IPv4 地址');
+        }
+        if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('目标端口须为 1 至 65535');
+        if (!Number.isInteger(timeout) || timeout < 50 || timeout > 60000) throw new Error('超时须为 50 至 60000 ms');
+        if (!Number.isInteger(interval) || interval < 0 || interval > 60000) throw new Error('间隔须为 0 至 60000 ms');
+        if (typeof stopOnFailure !== 'boolean') throw new Error('请指定失败处理方式');
+    }
+
+    // 实测必须先校验整组请求，避免发出前几条控制指令后才发现后续用例有误。
+    function planTrial(profiles, text) {
+        if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32) throw new Error('请勾选 1 至 32 条规则');
+        const rules = profiles.map(compile);
+        return scenarioLines(text).map((line, i) => {
+            try {
+                const { input, expected, criteria } = parseStep(line);
+                const matches = rules.filter(r => r.request.matches(input));
+                if (!matches.length) {
+                    const sameLength = rules.filter(r => r.request.size === input.length);
+                    const hint = sameLength.length === 1 ? sameLength[0].request.mismatch(input) : '请核对帧长、固定值和校验';
+                    throw new Error('请求未匹配 · ' + hint);
+                }
+                if (matches.length > 1) throw new Error('请求同时命中 ' + matches.map(r => r.name).join('、'));
+                const { name, response } = matches[0];
+                if (expected) {
+                    const issue = response.mismatch(expected, input);
+                    if (issue) throw new Error('预期响应 · ' + issue);
+                }
+                const checks = criteria ? fieldChecks(response, criteria) : null;
+                return { name, response, input, expected, checks };
+            } catch (err) {
+                throw new Error('第 ' + (i + 1) + ' 条 · ' + err.message);
+            }
+        });
+    }
+
+    // 只覆盖选中的请求数据项。每次从原模板重建，自动更新所有校验字段。
+    function generateRequests(profile, count, fieldName, order) {
+        const { request } = compile(profile);
+        if (!Number.isInteger(count) || count < 1 || count > 200) throw new Error('生成数量须为 1 至 200');
+        const field = request.fields.find(f => f.name === fieldName);
+        if (!fieldName) return Array(count).fill(hex(request.build()));
+        if (field?.kind !== 'data' || field.size > 8 || !['be', 'le'].includes(order)) {
+            throw new Error('递增字段须为 1 至 8 字节的数据项，请选择字节序');
+        }
+        const format = 'uint-' + order;
+        const first = BigInt(displayValue(field.value, format));
+        if (first + BigInt(count) > (1n << BigInt(field.size * 8))) throw new Error(field.name + ' 递增将溢出，请减少数量或调整模板初值');
+        return Array.from({ length: count }, (_, i) => {
+            const value = parse(encodeValue(String(first + BigInt(i)), format, field.size));
+            return hex(request.build(null, [{ offset: field.offset, value }]));
         });
     }
 
@@ -525,7 +627,8 @@
         return { valid, skipped };
     }
 
-    const api = { fieldValue, encodeField, describeField, encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, stationExamples, runScenario };
+    const api = { fieldValue, encodeField, describeField, encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, stationExamples, runScenario,
+        planTrial, validateTrialOptions, generateRequests, summarize, difference, fieldDifference };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.Protocol = api;
 })();

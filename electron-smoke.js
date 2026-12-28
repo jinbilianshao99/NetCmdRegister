@@ -216,6 +216,87 @@ async function testWindow(win) {
     assert.match(await evaluate("textOf('case-results')"), /温度 -5.5 ℃.*电压 24.5 V.*工作模式 远程/);
     await evaluate("clickId('reply-mode'); clickId('arm')");
     await until("textOf('active-rules').includes('站控 · 遥测查询')");
+    // 实际 UDP 收发。先验证取消确认不发包，再用在线应答会话跑同一组站控用例。
+    const savedProfile = fs.readFileSync(filePath);
+    const beforeCancel = packets.length;
+    await evaluate(`
+        window.confirm = () => false;
+        clickId('trial-mode');
+        setInput('trial-interval', '20');
+        clickId('trial-run');
+    `);
+    await delay(100);
+    assert.equal(packets.length, beforeCancel);
+    await evaluate(`
+        window.confirm = () => true;
+        clickId('trial-local');
+        clickId('trial-run');
+    `);
+    await until("textOf('trial-summary').includes('4 通过')");
+    assert.match(await evaluate("textOf('trial-results')"), /工作模式 远程/);
+    await evaluate("clickId('trial-export')");
+    await until("textOf('studio-status').includes('已导出 UDP 实测报告')");
+    const report = JSON.parse(fs.readFileSync(filePath));
+    assert.equal(report.version, require('./package.json').version);
+    assert.equal(report.stats.passed, 4);
+    assert.equal(report.port, port);
+    assert.equal(report.results.length, 4);
+    assert.equal(report.results[2].actual, report.results[2].expected);
+    assert.equal(report.reason, 'completed');
+    fs.writeFileSync(filePath, savedProfile);
+    await evaluate(`
+        setInput('scenario', '');
+        clickId('generate-toggle');
+        setInput('generate-profile', '站控 · 遥测查询', 'change');
+        setInput('generate-field', '流水号', 'change');
+        setInput('generate-count', '3');
+        clickId('generate-append');
+    `);
+    assert.match(await evaluate("document.getElementById('scenario').value"), /00 03 10 24 C0 0D 0A$/);
+    await evaluate("clickId('trial-run')");
+    await until("textOf('trial-summary').includes('3 验帧')");
+    assert.equal(await evaluate("document.querySelectorAll('#trial-results .validated').length"), 3);
+    // 同一条遥测分别按远程、本地模式断言，筛选器应只保留不符的第二条。
+    await evaluate(`
+        setInput('scenario', '');
+        setInput('generate-count', '1');
+        setInput('generate-check', '工作模式', 'change');
+        setInput('generate-raw', '01');
+        const modeSelector = document.querySelector('#generate-typed select');
+        modeSelector.value = '2';
+        modeSelector.dispatchEvent(new Event('change'));
+        clickId('generate-append');
+        modeSelector.value = '1';
+        modeSelector.dispatchEvent(new Event('change'));
+        clickId('generate-append');
+        clickId('trial-run');
+    `);
+    await until("textOf('trial-summary').includes('1 字段通过') && textOf('trial-summary').includes('1 失败')");
+    assert.match(await evaluate("textOf('trial-results')"), /预期 本地.*实际 远程/);
+    await evaluate("clickId('trial-errors')");
+    assert.equal(await evaluate("document.querySelectorAll('#trial-results .case-row').length"), 2);
+    assert.equal(await evaluate("document.getElementById('trial-results').innerText.includes('字段通过')"), false);
+    await evaluate("clickId('trial-errors'); clickId('generate-toggle')");
+    await evaluate(`
+        setInput('trial-port', '${peer.address().port}');
+        clickId('trial-run');
+    `);
+    await until("textOf('trial-state').includes('等待响应')");
+    await evaluate("clickId('trial-stop')");
+    await until("textOf('trial-summary').includes('1 未执行')");
+    assert.equal(await evaluate("document.getElementById('scenario').disabled"), false);
+    await evaluate("clickId('trial-run')");
+    await until("textOf('trial-state').includes('等待响应')");
+    await evaluate("clickId('studio-close')");
+    await until("textOf('trial-state').includes('已停止') && !document.getElementById('trial-run').hidden");
+    await evaluate("clickId('studio-open')");
+    await delay(100);
+    assert.equal(packets.length, beforeCancel + 2);
+    // 恢复初值供后续手动编辑，并验证实测写入确实作用于在线设备。
+    await evaluate("clickId('reply-mode')");
+    await until("textOf('state-values').includes('工作模式 = 02')");
+    await evaluate("clickId('reset-state')");
+    await until("textOf('studio-status').includes('全部设备状态已恢复')");
     await evaluate(`
         window.editValue = (selector, value, event = 'input') => {
             const el = document.querySelector(selector);
@@ -305,7 +386,7 @@ const fail = err => {
 setTimeout(() => fail('Electron 测试超时'), 35000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
-        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态、站控工程量、枚举、状态位与离线联调通过');
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态、站控工程量、枚举、状态位、离线联调、UDP 实测及报告导出通过');
         app.exit(0);
     }).catch(fail));
 });

@@ -671,6 +671,7 @@ window.setupProtocolStudio({
         switchTab('add');
         commandNameInput.focus();
     },
+    recordLog,
     send: sendCommand,
     log: addLog
 });

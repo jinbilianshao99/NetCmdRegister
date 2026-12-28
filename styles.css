@@ -1229,12 +1229,14 @@ textarea {
     color: #ffffff;
 }
 
+#studio #trial-stop,
 #studio #disarm {
     color: var(--danger-text);
     background: var(--danger-soft);
     border-color: var(--danger-border);
 }
 
+#studio #trial-stop:hover:not(:disabled),
 #studio #disarm:hover:not(:disabled) {
     background: var(--danger);
     border-color: var(--danger);
@@ -1557,7 +1559,7 @@ textarea {
 }
 
 #state-panel,
-#offline-panel,
+#sequence-panel,
 #live-state {
     margin-top: 14px;
     background: var(--bg-surface);
@@ -1587,6 +1589,64 @@ textarea {
     resize: vertical;
 }
 
+#generate-panel {
+    background: var(--bg-subtle);
+    padding: 12px;
+    border-radius: var(--radius-md);
+}
+
+#generate-panel p {
+    margin-bottom: 0;
+}
+
+#generate-panel label,
+#trial-target label {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    color: var(--text-secondary);
+}
+
+#generate-panel select {
+    max-width: 220px;
+}
+
+#trial-ip {
+    width: 152px;
+    font-family: var(--font-mono);
+}
+
+#trial-halt {
+    accent-color: var(--accent);
+}
+
+.trial-actions {
+    margin-top: 14px;
+}
+
+#trial-state {
+    color: var(--warning-text);
+}
+
+#trial-summary:not(:empty) {
+    margin-top: 12px;
+    padding: 10px 12px;
+    background: var(--bg-subtle);
+    border-radius: var(--radius-md);
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+}
+
+#trial-results .case-row span {
+    white-space: pre-line;
+}
+
+.case-row .validated {
+    background: var(--accent-soft);
+    color: var(--accent);
+}
+
+#trial-results,
 #case-results {
     max-height: 300px;
     overflow: auto;
@@ -1910,4 +1970,24 @@ textarea {
     .binding-row {
         grid-template-columns: auto 1fr;
     }
+}
+
+#studio #trial-target input[type="number"],
+#studio #generate-count {
+    width: 82px;
+    font-family: var(--font-mono);
+}
+
+#trial-state.success { color: var(--success-text); }
+#trial-state.issue { color: var(--danger-text); }
+#trial-results.errors-only .case-row:not(.anomaly) { display: none; }
+#trial-filter { cursor: pointer; }
+#trial-filter[hidden] + #trial-export { margin-left: auto; }
+
+#generate-expected {
+    margin-top: 10px;
+}
+
+#generate-expected .typed-value {
+    margin-top: 0;
 }

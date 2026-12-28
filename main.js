@@ -19,6 +19,7 @@ const dgram = require('dgram'); // 用于 UDP 通信的 Node.js 模块
 const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
+const { runTrial } = require('./udp-trial');
 const { responder } = require('./protocol');
 const { isValidHexPayload } = require('./utils');
 
@@ -63,6 +64,35 @@ const createWindow = () => {
             protocol, address, localPort, time: Date.now(), rawHex: msg.toString('hex')
         });
     };
+    let trial = null;
+    const stopTrial = () => trial?.abort();
+    win.webContents.on('did-start-loading', stopTrial);
+    win.webContents.on('render-process-gone', stopTrial);
+    ipcMain.handle('stop-trial', event => {
+        if (isTrustedSender(event)) stopTrial();
+    });
+    ipcMain.handle('run-trial', async (event, config) => {
+        if (!isTrustedSender(event)) throw new Error('非法调用来源');
+        if (trial) throw new Error('已有实测任务正在运行');
+        const controller = trial = new AbortController();
+        const notify = data => {
+            if (!win.isDestroyed() && !controller.signal.aborted) win.webContents.send('trial-progress', data);
+        };
+        try {
+            const report = await runTrial(config, {
+                signal: controller.signal,
+                onProgress: notify,
+                onPacket: (type, bytes, localPort, name) => notify({ packet: {
+                    type, localPort, name, time: Date.now(), protocol: 'UDP',
+                    address: config.ip + ':' + config.port, rawHex: Buffer.from(bytes).toString('hex')
+                } })
+            });
+            return { ...report, version: require('./package.json').version };
+        } finally {
+            trial = null;
+        }
+    });
+
     // 规则只在显式启用的监听会话生效。只能回复数据报的实际来源。
     let simulation = null;
     let nextSession = 0;
@@ -290,6 +320,11 @@ const createWindow = () => {
         defaultPath: 'protocol.json',
         filters: [{ name: 'JSON', extensions: ['json'] }]
     }));
+    ipcMain.handle('export-trial', (event, data) => saveText(event, data, {
+        title: '导出 UDP 实测报告',
+        defaultPath: `udp-trial-${Date.now()}.json`,
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+    }));
     ipcMain.handle('export-log', (event, data) => saveText(event, data, {
         title: '导出当前日志',
         defaultPath: `net-cmd-log-${Date.now()}.json`,
@@ -320,10 +355,11 @@ const createWindow = () => {
     });
 
     win.once('closed', () => {
+        stopTrial();
         for (const socket of tcpClients.values()) socket.destroy();
         if (udpServer) udpServer.close();
         udpClient.close();
-        for (const channel of ['start-udp-server', 'stop-udp-server', 'send-udp-command',
+        for (const channel of ['run-trial', 'stop-trial', 'export-trial', 'start-udp-server', 'stop-udp-server', 'send-udp-command',
             'send-tcp-command', 'export-commands', 'export-log', 'import-commands', 'configure-reply', 'device-state', 'export-profile']) {
             ipcMain.removeHandler(channel);
         }

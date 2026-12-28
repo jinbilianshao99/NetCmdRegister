@@ -51,6 +51,14 @@ contextBridge.exposeInMainWorld('electronAPI', {
         ipcRenderer.on('auto-reply', handler);
         return () => ipcRenderer.removeListener('auto-reply', handler);
     },
+    runTrial: config => ipcRenderer.invoke('run-trial', config),
+    stopTrial: () => ipcRenderer.invoke('stop-trial'),
+    exportTrial: data => ipcRenderer.invoke('export-trial', data),
+    onTrialProgress: callback => {
+        const handler = (_event, data) => callback(data);
+        ipcRenderer.on('trial-progress', handler);
+        return () => ipcRenderer.removeListener('trial-progress', handler);
+    },
     exportLog: (data) => ipcRenderer.invoke('export-log', data),
 
     /**
