@@ -164,7 +164,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
                 const next = { name: f.name, size: f.size, kind: f.kind };
                 if (f.kind === 'check') Object.assign(next, { algorithm: 'xor', size: 1, order: 'be' });
                 if (f.kind === 'length') next.order = 'be';
-                if (f.kind === 'fixed' || f.kind === 'data') next.value = f.value ?? '';
+                if (f.kind === 'fixed' || f.kind === 'data') {
+                    next.value = f.value ?? '';
+                    if (f.view) next.view = f.view;
+                }
                 if (f.kind === 'copy') next.source = f.name;
                 rows[i] = next;
             });
@@ -193,7 +196,26 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
                 select(4, 'source', draft.request.map(r => [r.name, r.name]), '来源字段', () => {
                     f.size = draft.request.find(r => r.name === f.source).size;
                 });
-            } else input(4, 'value', 'HEX');
+            } else {
+                const raw = input(4, 'value', 'HEX');
+                const edit = control(4, 'button', '设置字段格式');
+                edit.textContent = { scale: '工程量', enum: '枚举', bits: '状态位' }[f.view?.kind] || '格式';
+                edit.className = 'view-button';
+                edit.onclick = () => window.FieldEditor.configure(f, () => changed(true));
+                const line = document.createElement('div');
+                line.className = 'raw-line';
+                line.append(raw, edit);
+                const host = document.createElement('div');
+                host.className = 'typed-value';
+                cells[4].append(line, host);
+                const typed = () => window.FieldEditor.mount(host, f.view, f.size, f.value, f.name, wire => {
+                    raw.value = f.value = wire;
+                    changed();
+                });
+                raw.addEventListener('input', typed);
+                cells[2].querySelector('input').addEventListener('input', typed);
+                typed();
+            }
             const button = (label, title, disabled, run) => {
                 const el = control(6, 'button', title);
                 el.textContent = label;
@@ -339,7 +361,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         const { frame } = current();
         const issue = frame.mismatch(bytes, side === 'response' ? P.compileFrame(draft.request).build() : undefined);
         if (issue) throw new Error(issue);
-        const parts = frame.fields.map(f => f.name + ' = ' + P.hex(bytes.subarray(f.offset, f.offset + f.size)));
+        const parts = frame.fields.map(f => {
+            const raw = P.hex(bytes.subarray(f.offset, f.offset + f.size));
+            return f.name + ' = ' + (f.view ? P.describeField(raw, f.view) + '  [' + raw + ']' : raw);
+        });
         if (side === 'request') parts.push('模拟响应 → ' + P.hex(simulateOnce(bytes)));
         output.textContent = parts.join('\n');
         output.scrollIntoView({ block: 'nearest' });
@@ -453,10 +478,16 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         'AA 00 0A 00 00 00 01 01 01 55 => AA 00 0B 00 00 00 01 81 01 80 55',
         'AA 00 0A 00 00 00 02 01 01 55 => AA 00 0B 00 00 00 02 81 00 81 55'
     ].join('\n');
-    action('power-example', () => {
+    const stationCases = [
+        'EB 90 00 0D 00 01 00 01 10 25 A0 0D 0A => EB 90 00 14 00 01 00 01 90 FF C9 00 F5 01 00 03 58 99 0D 0A',
+        'EB 90 00 0E 00 01 00 02 11 02 11 8A 0D 0A => EB 90 00 0E 00 01 00 02 91 02 70 4A 0D 0A',
+        'EB 90 00 0D 00 01 00 03 10 24 C0 0D 0A => EB 90 00 14 00 01 00 03 90 FF C9 00 F5 02 00 03 B1 F9 0D 0A',
+        'EB 90 00 0D 00 02 00 04 10 26 B4 0D 0A => EB 90 00 14 00 02 00 04 90 FF C9 00 F5 01 00 03 68 8D 0D 0A'
+    ].join('\n');
+    function installExample(profiles, text, name, help) {
         const next = saved.slice();
         const names = [];
-        for (const profile of P.stateExamples()) {
+        for (const profile of profiles) {
             const base = profile.name;
             let n = 1;
             while (next.some(p => p.name === profile.name && JSON.stringify(p) !== JSON.stringify(profile))) {
@@ -468,14 +499,15 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         selected.clear();
         names.forEach(name => selected.add(name));
         persist(next);
-        if (!$('scenario').value || $('scenario').value === demoText || confirm('替换当前电源测试序列为示例？已保存的序列在手动保存前不会改变。')) {
-            $('scenario').value = demoText;
-            caseDrafts.set(caseKey(), demoText);
+        if (!$('scenario').value || $('scenario').value === text || confirm('替换当前测试序列为示例？已保存的序列在手动保存前不会改变。')) {
+            $('scenario').value = text;
+            caseDrafts.set(caseKey(), text);
         }
         clearResults();
-        if (!$('offline-panel').hidden) status('已选中电源示例。依次查询、开机、复查，再检查另一台设备。');
-        else status('已选中电源示例，点击启用应答后生效');
-    });
+        status('已选中' + name + '示例。' + ($('offline-panel').hidden ? '点击启用应答后生效。' : help));
+    }
+    action('power-example', () => installExample(P.stateExamples(), demoText, '电源', '依次查询、开机、复查，再检查另一台设备。'));
+    action('station-example', () => installExample(P.stationExamples(), stationCases, '站控', '查询 1 号站、切换远程模式、回读，再查询 2 号站。'));
 
     action('run-scenario', () => {
         clearResults();
@@ -493,7 +525,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             const title = document.createElement('span');
             title.textContent = (i + 1) + ' · ' + (result.name || '请求');
             const description = document.createElement('code');
-            description.textContent = [result.actual, result.error].filter(Boolean).join('\n');
+            description.textContent = [result.summary, result.actual, result.error].filter(Boolean).join('\n');
             row.append(badge, title, description);
             $('case-results').append(row);
         }

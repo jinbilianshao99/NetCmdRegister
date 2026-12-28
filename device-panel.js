@@ -6,6 +6,7 @@ window.createDevicePanel = ({ api, action, status, log }) => {
     const address = $('live-address');
     const format = $('live-format');
     const value = $('live-value');
+    const typed = $('live-typed');
     const preview = $('live-preview');
     let session = null;
     let variables = [];
@@ -28,13 +29,23 @@ window.createDevicePanel = ({ api, action, status, log }) => {
         if (!item) return;
         $('apply-state').disabled = true;
         $('restore-state').disabled = true;
+        const useView = format.value === 'view';
+        $('live-raw').hidden = useView;
+        if (load) typed.replaceChildren();
         try {
             const { expected } = lookup();
             const current = expected ?? item.initial;
             $('restore-state').disabled = expected === null;
-            if (load) value.value = P.displayValue(current, format.value);
-            const wire = P.encodeValue(value.value, format.value, item.width);
-            preview.textContent = '当前 ' + current + ' → 新值 ' + wire + ' · 初值 ' + item.initial;
+            if (load) {
+                value.value = useView ? current : P.displayValue(current, format.value);
+                if (useView) window.FieldEditor.mount(typed, item.view, item.width, current, item.key, wire => {
+                    value.value = wire;
+                    renderValue();
+                });
+            }
+            const wire = encode(item);
+            const describe = raw => item.view ? P.describeField(raw, item.view) + ' [' + raw + ']' : raw;
+            preview.textContent = '当前 ' + describe(current) + ' → 新值 ' + describe(wire) + ' · 初值 ' + item.initial;
             preview.classList.remove('invalid');
             $('apply-state').disabled = wire === current;
         } catch (err) {
@@ -43,11 +54,19 @@ window.createDevicePanel = ({ api, action, status, log }) => {
         }
     }
 
+    function encode(item) {
+        return P.encodeValue(value.value, format.value === 'view' ? 'hex' : format.value, item.width);
+    }
+
     function selectKey() {
         const item = variable();
         if (!item) return;
-        address.value = item.address;
-        format.value = 'hex';
+        // 同一站址连续编辑多个变量时，保留当前站址。切换到不同地址规格时使用模板默认值。
+        try { lookup(); }
+        catch { address.value = item.address; }
+        format.querySelector('option[value="view"]')?.remove();
+        if (item.view) format.add(new window.Option('按模板填写', 'view'), 0);
+        format.value = item.view ? 'view' : 'hex';
         for (const option of format.options) option.disabled = item.width > 8 && option.value !== 'hex';
         renderValue(true);
     }
@@ -57,6 +76,8 @@ window.createDevicePanel = ({ api, action, status, log }) => {
         session = config?.session ?? null;
         variables = config?.variables ?? [];
         entries = [];
+        address.value = '';
+        typed.replaceChildren();
         $('state-editor').hidden = !variables.length;
         key.replaceChildren(...variables.map(v => new window.Option(v.key + ' · ' + v.width + ' B', v.key)));
         $('state-values').textContent = '尚无写入记录，查询使用模板初始值。';
@@ -68,13 +89,16 @@ window.createDevicePanel = ({ api, action, status, log }) => {
         const request = { session, action: operation };
         if (operation === 'edit') {
             Object.assign(request, lookup());
-            request.value = restore ? null : P.encodeValue(value.value, format.value, variable().width);
+            request.value = restore ? null : encode(variable());
         }
         const ticket = ++sequence;
         const result = await api.deviceState(request);
         if (ticket !== sequence) return;
         entries = result.entries;
-        $('state-values').textContent = entries.map(e => e.address + '  ·  ' + e.key + ' = ' + e.value).join('\n')
+        $('state-values').textContent = entries.map(e => {
+            const view = variables.find(v => v.key === e.key)?.view;
+            return e.address + '  ·  ' + e.key + ' = ' + e.value + (view ? '  ·  ' + P.describeField(e.value, view) : '');
+        }).join('\n')
             || '尚无写入记录，查询使用模板初始值。';
         renderValue(true);
         if (result.change) {

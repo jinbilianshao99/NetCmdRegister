@@ -1,5 +1,6 @@
 // 声明式定长二进制协议。主进程和渲染进程共用，不执行模板中的代码。
 (() => {
+    const values = typeof module !== 'undefined' ? require('./field-values') : window.FieldValues;
     const algorithms = {
         xor: ['异或 XOR8', 1], sum: ['累加 SUM8', 1], lrc: ['补码 LRC8', 1],
         sum16: ['累加 SUM16', 2], modbus: ['CRC16/MODBUS', 2], ccitt: ['CRC16/CCITT-FALSE', 2]
@@ -61,6 +62,11 @@
             names.add(f.name);
             if (!Number.isInteger(f.size) || f.size < 1 || (size += f.size) > 4096) {
                 throw new Error(f.name + ' 宽度须为正整数，整帧最多 4096 字节');
+            }
+            if (f.view != null) {
+                if (!['fixed', 'data'].includes(f.kind)) throw new Error('仅固定值和数据项支持字段格式');
+                try { f.view = values.normalize(f.view, f.size); }
+                catch (err) { throw new Error(f.name + ' · ' + err.message); }
             }
             if (f.kind === 'fixed' || f.kind === 'data') {
                 try { f.bytes = parse(f.value); } catch (err) { throw new Error(f.name + ' · ' + err.message); }
@@ -190,7 +196,7 @@
     }
 
     // 会话内按地址和变量名共享状态。先计算候选值，再通过循环检查，最后统一提交。
-    function responder(profiles) {
+    function responder(profiles, { summaries = false } = {}) {
         if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32) throw new Error('请选择 1 至 32 条规则');
         const rules = profiles.map(compile);
         const schema = new Map();
@@ -208,6 +214,10 @@
                 }
                 const item = prior || { width, addrSize, fixed: [] };
                 if (to) {
+                    if (item.view && to.view && JSON.stringify(item.view) !== JSON.stringify(to.view)) {
+                        throw new Error(key + ' 在不同响应中的字段格式不一致');
+                    }
+                    item.view ??= to.view;
                     item.initial = initial;
                     const device = rule.state.device;
                     const address = hex(device.bytes);
@@ -243,12 +253,19 @@
             const reply = rule.response.build(bytes, overrides);
             if (rules.some(r => r.request.matches(reply))) return { error: '响应也符合请求规则，为避免循环已跳过' };
             for (const change of updates) memory.set(change.id, change);
-            return { name: rule.name, reply };
+            const result = { name: rule.name, reply };
+            if (summaries) {
+                result.summary = rule.response.fields.filter(f => f.view).map(f => {
+                    const raw = hex(reply.subarray(f.offset, f.offset + f.size));
+                    return f.name + ' ' + describeField(raw, f.view);
+                }).join(' · ');
+            }
+            return result;
         }
         respond.snapshot = () => Array.from(memory.values(), ({ address, key, value }) => ({ address, key, value: hex(value) }));
         // 仅暴露可被查询的变量。限制固定设备地址，避免写入永远无法读回的记录。
         respond.variables = () => Array.from(schema, ([key, item]) => ({
-            key, width: item.width, addrSize: item.addrSize, initial: item.initial,
+            key, width: item.width, addrSize: item.addrSize, initial: item.initial, view: item.view,
             address: item.address, fixed: item.wildcard ? [] : [...item.fixed]
         })).filter(item => item.initial !== undefined);
         respond.edit = ({ address, key, value, expected }) => {
@@ -277,7 +294,7 @@
     }
 
     function runScenario(profiles, text) {
-        const route = responder(profiles);
+        const route = responder(profiles, { summaries: true });
         const lines = text.split(/\r?\n/).map(s => s.trim()).filter(Boolean);
         if (!lines.length || lines.length > 200) throw new Error('请输入 1 至 200 条请求');
         return lines.map(line => {
@@ -298,11 +315,53 @@
                     while (offset < want.length && want[offset] === got[offset]) offset++;
                     error = `偏移 ${offset} · 预期 ${want[offset] ?? '结束'}，实际 ${got[offset] ?? '结束'}\n预期 ${expected}`;
                 }
-                return { name: result.name, actual, error, checked: !!expected };
+                return { name: result.name, actual, error, checked: !!expected, summary: result.summary };
             } catch (err) {
                 return { error: err.message };
             }
         });
+    }
+
+    // 演示协议，所有编码均为本地示例约定。
+    function stationExamples() {
+        const fixed = (name, value) => ({ name, kind: 'fixed', size: parse(value).length, value });
+        const data = (name, value, view) => ({ ...fixed(name, value), kind: 'data', ...(view ? { view } : {}) });
+        const mode = value => data('工作模式', value, {
+            kind: 'enum', order: 'be',
+            items: [{ code: '0', label: '待机' }, { code: '1', label: '本地' }, { code: '2', label: '远程' }]
+        });
+        const telemetry = () => [
+            data('温度', 'FF C9', { kind: 'scale', order: 'be', signed: true, scale: '0.1', offset: '0', unit: '℃' }),
+            data('电压', '00 F5', { kind: 'scale', order: 'be', signed: false, scale: '0.1', offset: '0', unit: 'V' }),
+            mode('01'),
+            data('状态字', '00 03', {
+                kind: 'bits', order: 'be',
+                items: [{ code: '0', label: '接收锁定' }, { code: '1', label: '时钟同步' },
+                    { code: '8', label: '过温告警' }, { code: '9', label: '电源告警' }]
+            })
+        ];
+        const frame = (response, command, payload) => [
+            fixed('帧头', 'EB 90'),
+            { name: '帧长', size: 2, kind: 'length', order: 'be' },
+            ...['站址', '流水号'].map(name => response
+                ? { name, size: 2, kind: 'copy', source: name } : data(name, '00 01')),
+            fixed('命令', command), ...payload,
+            { name: '校验', size: 2, kind: 'check', algorithm: 'modbus', order: 'le', range: 'field', startField: '站址' },
+            fixed('帧尾', '0D 0A')
+        ];
+        const fields = telemetry();
+        return [
+            {
+                version: 2, name: '站控 · 遥测查询',
+                request: frame(false, '10', []), response: frame(true, '90', fields),
+                state: { device: '站址', bindings: fields.map(f => ({ key: f.name, source: '', target: f.name })) }
+            },
+            {
+                version: 2, name: '站控 · 模式设置',
+                request: frame(false, '11', [mode('02')]), response: frame(true, '91', [mode('01')]),
+                state: { device: '站址', bindings: [{ key: '工作模式', source: '工作模式', target: '工作模式' }] }
+            }
+        ];
     }
 
     function stateExamples() {
@@ -367,6 +426,32 @@
         return String(format.startsWith('int') ? BigInt.asIntN(bytes.length * 8, n) : n);
     }
 
+    function fieldValue(hexValue, view) {
+        const raw = displayValue(hexValue, (view.signed ? 'int-' : 'uint-') + view.order);
+        return view.kind === 'scale' ? values.toEngineering(raw, view) : raw;
+    }
+
+    function encodeField(text, view, width) {
+        const raw = view.kind === 'scale' ? values.toInteger(text, view) : text;
+        return encodeValue(raw, (view.signed ? 'int-' : 'uint-') + view.order, width);
+    }
+
+    function describeField(hexValue, view) {
+        if (!view) return hexValue;
+        const value = fieldValue(hexValue, view);
+        if (view.kind === 'scale') return (value + ' ' + view.unit).trim();
+        if (view.kind === 'enum') return view.items.find(item => item.code === value)?.label ?? '未知枚举 ' + value;
+        const labels = [];
+        let unknown = BigInt(value);
+        for (const { code, label } of view.items) {
+            const mask = 1n << BigInt(code);
+            if (unknown & mask) labels.push(label);
+            unknown &= ~mask;
+        }
+        if (unknown) labels.push('未定义位 0x' + unknown.toString(16).toUpperCase());
+        return labels.join('、') || '无置位';
+    }
+
     function loadLibrary(raw) {
         const valid = [];
         let skipped = 0;
@@ -387,7 +472,7 @@
         return { valid, skipped };
     }
 
-    const api = { encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, runScenario };
+    const api = { fieldValue, encodeField, describeField, encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, stationExamples, runScenario };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.Protocol = api;
 })();

@@ -5,6 +5,13 @@
 
 **NetCmdRegister** 是一个基于 Electron 的 UDP / TCP 命令调试工具。嵌入式开发和测试人员可以把常用十六进制报文保存为具名命令，重复下发并检查回包。
 
+## 1.4.0 更新
+
+- 打开「协议模拟台 → 离线联调 → 载入站控示例 → 运行测试」，验证查询、切换工作模式、回读、不同站址状态隔离。无需连接设备。
+- 在固定值或数据项旁点击「格式」，可直接输入温度等工程量、从下拉框选择枚举、按位勾选告警。原始 HEX 与工程量同步更新，无法精确编码的值会提示错误。
+- UDP 自动应答支持按模板修改在线设备。离线联调与单帧解析同时展示字段含义和原始字节。
+- [站控联调步骤及示例报文](PROTOCOL.md) · [遥测查询](examples/station-query.json) · [模式设置](examples/station-mode.json)
+
 ## 1.3.0 更新
 
 - 在「协议模拟台 → UDP 自动应答」中启用电源联动示例，可以在线写入单台设备的值、恢复单个变量或重置全部状态。输入支持 HEX、大端及小端有符号或无符号整数。
@@ -85,7 +92,9 @@
 
 ## 屏幕截图
 
-暂无
+站控遥测响应的组帧表。温度、电压、工作模式和状态字均可直接编辑。
+
+![协议模拟台的工程量、枚举和状态位控件](docs/station-editor.png)
 
 ## 测试
 
@@ -122,8 +131,8 @@ npm run build:win     # 打包 Windows（NSIS 安装包，含 32/64 位）
 也可以到 Actions 页面手动触发（workflow_dispatch）。
 
 ```bash
-git tag v1.3.0
-git push origin v1.3.0
+git tag v1.4.0
+git push origin v1.4.0
 ```
 
 ## 项目结构
@@ -132,6 +141,9 @@ git push origin v1.3.0
 NetCmdRegister/
 ├── main.js                      # Electron 主进程：窗口管理、UDP/TCP 服务、文件 IO
 ├── protocol.js                  # 协议编译、组帧、校验和匹配
+├── field-values.js              # 定点十进制换算和字段格式校验
+├── field-editor.js              # 字段格式设置与共享输入控件
+├── device-panel.js              # UDP 在线设备控制
 ├── studio.js                    # 协议模拟台与模板管理
 ├── examples/                    # 可导入的协议模板
 ├── renderer.js                  # 渲染进程：UI 交互逻辑

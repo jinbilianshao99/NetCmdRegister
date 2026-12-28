@@ -242,7 +242,8 @@
             <section id="reply-panel" hidden>
                 <div class="studio-line">
                     <h3>选择已保存的规则</h3>
-                    <button id="power-example" class="right">载入电源联动示例</button>
+                    <button id="station-example" class="right">载入站控示例</button>
+                    <button id="power-example">载入电源联动示例</button>
                 </div>
                 <div id="rule-list"></div>
                 <section id="offline-panel" hidden>
@@ -283,8 +284,9 @@
                                 <option value="int-be">有符号整数 · 大端</option>
                                 <option value="int-le">有符号整数 · 小端</option>
                             </select></label>
-                            <label>新值<input id="live-value" autocomplete="off" maxlength="192"></label>
+                            <label id="live-raw">新值<input id="live-value" autocomplete="off" maxlength="192"></label>
                         </div>
+                        <div id="live-typed" class="typed-value"></div>
                         <div class="studio-line">
                             <span id="live-preview" role="status"></span>
                             <button id="apply-state" class="primary right">应用到此设备</button>
@@ -315,7 +317,7 @@
             <p class="hint">可按字段或字节偏移指定范围，含两端。偏移从 0 开始。留空时长度统计全帧，校验从帧头算到校验位之前。固定值参与匹配，数据项可变。</p>
             <div class="field-scroll">
                 <table>
-                    <thead><tr><th>偏移</th><th>字段名称</th><th>字节</th><th>类型</th><th>HEX 值 / 计算规则</th><th>计算起止</th><th>顺序 / 删除</th></tr></thead>
+                    <thead><tr><th>偏移</th><th>字段名称</th><th>字节</th><th>类型</th><th>字段值 / 计算规则</th><th>计算起止</th><th>顺序 / 删除</th></tr></thead>
                     <tbody id="field-rows"></tbody>
                 </table>
             </div>
@@ -342,7 +344,44 @@
         </div>
         <footer id="studio-status" role="status"></footer>
     </dialog>
+    <dialog id="field-settings" aria-labelledby="view-title">
+        <h2 id="view-title"></h2>
+        <div class="view-grid">
+            <label>字段格式
+                <select id="view-kind">
+                    <option value="">原始 HEX</option>
+                    <option value="scale">工程量 / 整数</option>
+                    <option value="enum">枚举</option>
+                    <option value="bits">状态位</option>
+                </select>
+            </label>
+            <label id="view-endian">字节序
+                <select id="view-order"><option value="be">大端</option><option value="le">小端</option></select>
+            </label>
+        </div>
+        <section id="view-numeric" hidden>
+            <p>工程量 = 原始整数 × 比例系数 + 偏移量</p>
+            <div class="view-grid">
+                <label>整数类型<select id="view-signed"><option value="unsigned">无符号</option><option value="signed">有符号</option></select></label>
+                <label>单位<input id="view-unit" maxlength="16" placeholder="例如 ℃"></label>
+                <label>比例系数<input id="view-scale" placeholder="0.1"></label>
+                <label>偏移量<input id="view-offset" placeholder="0"></label>
+            </div>
+        </section>
+        <section id="view-mapping" hidden>
+            <p id="view-help"></p>
+            <textarea id="view-items" rows="5" aria-label="编号和名称" placeholder="0=待机&#10;1=工作"></textarea>
+        </section>
+        <p>修改格式保留原始字节。固定值参与匹配，数据项允许任意等宽输入。</p>
+        <div id="view-error" role="alert"></div>
+        <div class="studio-line">
+            <button id="view-cancel">取消</button>
+            <button id="view-apply">应用格式</button>
+        </div>
+    </dialog>
+    <script src="field-values.js"></script>
     <script src="protocol.js"></script>
+    <script src="field-editor.js"></script>
     <script src="device-panel.js"></script>
     <script src="studio.js"></script>
     <script src="utils.js"></script>

@@ -267,3 +267,75 @@ describe('在线设备状态', () => {
         expect(() => P.encodeValue('01', 'hex', 2)).toThrow();
     });
 });
+
+describe('站控工程量与状态位', () => {
+    const scale = { kind: 'scale', signed: true, order: 'le', unit: '℃', scale: '0.1', offset: '-40' };
+    test.each([
+        ['-40', '00 00'], ['-40.1', 'FF FF'], ['-3316.8', '00 80'], ['3236.7', 'FF 7F'], ['25.6', '90 02']
+    ])('温度 %s 的精确往返', (value, raw) => {
+        expect(P.encodeField(value, scale, 2)).toBe(raw);
+        expect(P.describeField(raw, scale)).toBe(value + ' ℃');
+    });
+    test('不允许隐式截断、越界或浮点近似', () => {
+        for (const text of ['0.01', '25.65', '3236.8', '-3316.9', 'NaN', '1e4']) {
+            expect(() => P.encodeField(text, scale, 2)).toThrow();
+        }
+        const precise = { ...scale, offset: '0', scale: '0.000000000001' };
+        const raw = 'FF FF FF FF FF FF FF 7F';
+        expect(P.fieldValue(raw, precise)).toBe('9223372.036854775807');
+        expect(P.encodeField('9223372.036854775807', precise, 8)).toBe(raw);
+        expect(P.encodeField('0.3', { ...scale, scale: '-0.1', offset: '0' }, 1)).toBe('FD');
+    });
+    test('最大无符号整数与大比例系数相乘后仍能回填', () => {
+        const view = { ...scale, signed: false, scale: '9'.repeat(32) + '.99' };
+        const raw = 'FF FF FF FF FF FF FF FF';
+        expect(P.encodeField(P.fieldValue(raw, view), view, 8)).toBe(raw);
+    });
+    test('同名规则也按实际匹配的响应字段生成离线摘要', () => {
+        const profiles = P.stationExamples();
+        profiles[1].name = profiles[0].name;
+        const [result] = P.runScenario(profiles, 'EB90000D000100011025A00D0A');
+        expect(result.summary).toContain('温度 -5.5 ℃');
+    });
+    test('示例模板和内置配置相同，设备地址和流水号按请求回填', () => {
+        const profiles = [require('./examples/station-query.json'), require('./examples/station-mode.json')];
+        expect(profiles).toEqual(P.stationExamples());
+        const route = P.responder(profiles);
+        expect(route.variables().map(v => v.view.kind)).toEqual(['scale', 'scale', 'enum', 'bits']);
+        const initial = route(P.parse('EB90000D000100011025A00D0A'));
+        expect(P.hex(initial.reply)).toBe('EB 90 00 14 00 01 00 01 90 FF C9 00 F5 01 00 03 58 99 0D 0A');
+        expect(route(P.parse('EB90000E000100021102118A0D0A')).reply[9]).toBe(2);
+        expect(route(P.parse('EB90000D000100031024C00D0A')).reply[13]).toBe(2);
+        expect(route(P.parse('EB90000D000200041026B40D0A')).reply[13]).toBe(1);
+    });
+    test('标注不改变线上报文，未知枚举和保留位可见', () => {
+        const [query] = P.stationExamples();
+        const { response } = P.compile(query);
+        const mode = response.fields[7].view;
+        const bits = response.fields[8].view;
+        expect(P.describeField('FF', mode)).toBe('未知枚举 255');
+        expect(P.describeField('81 01', bits)).toBe('接收锁定、过温告警、未定义位 0x8000');
+        expect(P.describeField('00 00', bits)).toBe('无置位');
+        expect(P.describeField('01 00', { ...bits, order: 'le' })).toBe('接收锁定');
+        const other = P.stationExamples()[0];
+        for (const f of other.response) delete f.view;
+        const raw = P.compile(query).request.build();
+        expect(P.compile(other).response.build(raw)).toEqual(response.build(raw));
+    });
+    test.each([
+        [5, { scale: '0' }], [5, { offset: 0 }], [5, { signed: 'true' }], [5, { order: 'xx' }],
+        [7, { items: [{ code: '256', label: '越界' }] }],
+        [7, { items: [{ code: '1', label: 'A' }, { code: '01', label: 'B' }] }],
+        [8, { items: [{ code: '16', label: '越界' }] }],
+        [8, { items: [{ code: '0', label: '重复' }, { code: '1', label: '重复' }] }]
+    ])('拒绝字段 %i 的非法格式 %o', (index, change) => {
+        const [query] = P.stationExamples();
+        Object.assign(query.response[index].view, change);
+        expect(() => P.compile(query)).toThrow();
+    });
+    test('多个读取模板共用变量时不能使用冲突的解释', () => {
+        const profiles = P.stationExamples();
+        profiles[1].response[5].view.items[1].label = '不同模式';
+        expect(() => P.responder(profiles)).toThrow(/格式不一致/);
+    });
+});

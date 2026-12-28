@@ -27,7 +27,7 @@ jobs:
 
       - name: 语法检查
         run: |
-          for f in device-panel.js main.js preload.js renderer.js utils.js utils.test.js protocol.js studio.js protocol.test.js electron-smoke.js; do
+          for f in field-values.js field-editor.js device-panel.js main.js preload.js renderer.js utils.js utils.test.js protocol.js studio.js protocol.test.js electron-smoke.js; do
             node --check "$f" && echo "OK $f"
           done
 

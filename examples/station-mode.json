@@ -1,0 +1,156 @@
+{
+  "version": 2,
+  "name": "站控 · 模式设置",
+  "request": [
+    {
+      "name": "帧头",
+      "kind": "fixed",
+      "size": 2,
+      "value": "EB 90"
+    },
+    {
+      "name": "帧长",
+      "size": 2,
+      "kind": "length",
+      "order": "be"
+    },
+    {
+      "name": "站址",
+      "kind": "data",
+      "size": 2,
+      "value": "00 01"
+    },
+    {
+      "name": "流水号",
+      "kind": "data",
+      "size": 2,
+      "value": "00 01"
+    },
+    {
+      "name": "命令",
+      "kind": "fixed",
+      "size": 1,
+      "value": "11"
+    },
+    {
+      "name": "工作模式",
+      "kind": "data",
+      "size": 1,
+      "value": "02",
+      "view": {
+        "kind": "enum",
+        "order": "be",
+        "items": [
+          {
+            "code": "0",
+            "label": "待机"
+          },
+          {
+            "code": "1",
+            "label": "本地"
+          },
+          {
+            "code": "2",
+            "label": "远程"
+          }
+        ]
+      }
+    },
+    {
+      "name": "校验",
+      "size": 2,
+      "kind": "check",
+      "algorithm": "modbus",
+      "order": "le",
+      "range": "field",
+      "startField": "站址"
+    },
+    {
+      "name": "帧尾",
+      "kind": "fixed",
+      "size": 2,
+      "value": "0D 0A"
+    }
+  ],
+  "response": [
+    {
+      "name": "帧头",
+      "kind": "fixed",
+      "size": 2,
+      "value": "EB 90"
+    },
+    {
+      "name": "帧长",
+      "size": 2,
+      "kind": "length",
+      "order": "be"
+    },
+    {
+      "name": "站址",
+      "size": 2,
+      "kind": "copy",
+      "source": "站址"
+    },
+    {
+      "name": "流水号",
+      "size": 2,
+      "kind": "copy",
+      "source": "流水号"
+    },
+    {
+      "name": "命令",
+      "kind": "fixed",
+      "size": 1,
+      "value": "91"
+    },
+    {
+      "name": "工作模式",
+      "kind": "data",
+      "size": 1,
+      "value": "01",
+      "view": {
+        "kind": "enum",
+        "order": "be",
+        "items": [
+          {
+            "code": "0",
+            "label": "待机"
+          },
+          {
+            "code": "1",
+            "label": "本地"
+          },
+          {
+            "code": "2",
+            "label": "远程"
+          }
+        ]
+      }
+    },
+    {
+      "name": "校验",
+      "size": 2,
+      "kind": "check",
+      "algorithm": "modbus",
+      "order": "le",
+      "range": "field",
+      "startField": "站址"
+    },
+    {
+      "name": "帧尾",
+      "kind": "fixed",
+      "size": 2,
+      "value": "0D 0A"
+    }
+  ],
+  "state": {
+    "device": "站址",
+    "bindings": [
+      {
+        "key": "工作模式",
+        "source": "工作模式",
+        "target": "工作模式"
+      }
+    ]
+  }
+}

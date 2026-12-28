@@ -203,3 +203,29 @@ button, input, textarea {
 #live-preview.invalid { color: #b91c1c; }
 #state-values { background: #f1f5f9; padding: 10px; border-radius: 6px; }
 #state-editor { border-bottom: 1px solid #e2e8f0; margin-bottom: 12px; }
+
+.raw-line, .typed-value { display: flex; align-items: center; gap: 6px; }
+.raw-line input { flex: 1; font-family: monospace; }
+#studio td button.view-button { color: #4338ca; background: #eef2ff; margin: 0; white-space: nowrap; }
+.typed-value:empty, .value-error:empty { display: none; }
+.typed-value { flex-wrap: wrap; margin-top: 5px; color: #334155; }
+#studio .typed-value > input { flex: 1; width: 110px; }
+#studio td .typed-value select:not(:only-child):first-child { width: 100%; padding-inline: 6px; margin: 0; }
+#studio .typed-value label { font-size: 13px; display: flex; gap: 5px; align-items: center; white-space: nowrap; }
+#studio .typed-value input[type=checkbox] { width: 15px; height: 15px; accent-color: #4f46e5; }
+.typed-value small { width: 100%; }
+#live-typed { margin: 0 0 12px; gap: 16px; }
+#live-typed > input, #live-typed > select { max-width: 280px; }
+#field-settings {
+    padding: 22px; width: min(490px, 94vw); border-radius: 15px;
+    margin: auto; color: #1e293b; font-size: 14px; box-shadow: 0 20px 90px #0f172a55;
+}
+#field-settings::backdrop { background: #0f172a77; }
+#field-settings h2 { font-size: 19px; font-weight: bold; overflow-wrap: anywhere; }
+.view-grid { display: grid; grid-template-columns: repeat(2,minmax(0,1fr)); gap: 12px; margin: 14px 0; }
+#field-settings :is(input,select,textarea) { width: 100%; border: 1px solid #cbd5e1; padding: 8px; border-radius: 6px; margin-top: 5px; }
+#field-settings p { margin: 12px 0; color: #475569; }
+#field-settings .studio-line { justify-content: flex-end; margin-top: 16px; }
+#field-settings button { border: 1px solid #cbd5e1; border-radius: 6px; padding: 7px 14px; }
+#view-apply { background: #4338ca; color: white; }
+#view-error, .value-error { color: #be123c; }

@@ -210,6 +210,65 @@ async function testWindow(win) {
     await exchange('aa000a00000001010155', 'aa000b0000000181008155');
     await evaluate("clickId('reply-mode'); clickId('disarm')");
     await until("document.getElementById('quick-stop').hidden");
+    // 站控示例。先离线核对响应，再使用同一套规则在线修改工程量、枚举和状态位。
+    await evaluate("clickId('offline-mode'); clickId('station-example'); clickId('run-scenario')");
+    assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
+    assert.match(await evaluate("textOf('case-results')"), /温度 -5.5 ℃.*电压 24.5 V.*工作模式 远程/);
+    await evaluate("clickId('reply-mode'); clickId('arm')");
+    await until("textOf('active-rules').includes('站控 · 遥测查询')");
+    await evaluate(`
+        window.editValue = (selector, value, event = 'input') => {
+            const el = document.querySelector(selector);
+            el.value = value;
+            el.dispatchEvent(new Event(event));
+        };
+        editValue('#live-typed input', '25.65');
+    `);
+    assert.equal(await evaluate("document.getElementById('apply-state').disabled"), true);
+    await evaluate("editValue('#live-typed input', '25.6'); clickId('apply-state')");
+    await until("textOf('state-values').includes('温度 = 01 00')");
+    await evaluate(`
+        setInput('live-key', '工作模式', 'change');
+        editValue('#live-typed select', '2', 'change');
+        clickId('apply-state');
+    `);
+    await until("textOf('state-values').includes('工作模式 = 02')");
+    await evaluate(`
+        setInput('live-key', '状态字', 'change');
+        document.querySelector('#live-typed [title="Bit 8"] input').click();
+        clickId('apply-state');
+    `);
+    await until("textOf('state-values').includes('状态字 = 01 03')");
+    await exchange('eb90000d000100011025a00d0a', 'eb9000140001000190010000f5020103a75f0d0a');
+    await evaluate(`
+        setInput('live-address', '00 02');
+        setInput('live-key', '工作模式', 'change');
+    `);
+    assert.equal(await evaluate("document.getElementById('live-address').value"), '00 02');
+    assert.equal(await evaluate("document.querySelector('#live-typed select').value"), '1');
+    await exchange('eb90000d000200041026b40d0a', 'eb9000140002000490ffc900f5010003688d0d0a');
+    await evaluate("clickId('disarm')");
+    await until("document.getElementById('quick-stop').hidden");
+    await evaluate(`
+        setInput('profile-list', '站控 · 遥测查询', 'change');
+        clickId('show-response');
+        editValue('#field-rows [aria-label="温度 工程量"]', '25.6');
+        editValue('#field-rows [aria-label="工作模式 枚举"]', '2', 'change');
+        editValue('#field-rows tr:nth-child(9) .raw-line input', '80 03');
+        document.querySelector('#field-rows [title="Bit 8"] input').click();
+    `);
+    assert.equal(await evaluate("textOf('frame-hex')"), 'EB 90 00 14 00 01 00 01 90 01 00 00 F5 02 81 03 C6 9F 0D 0A');
+    await evaluate("clickId('open-decode'); clickId('use-preview'); clickId('decode-frame')");
+    assert.match(await evaluate("textOf('decode-result')"), /过温告警、未定义位 0x8000/);
+    await evaluate(`
+        clickId('open-decode');
+        document.querySelector('#field-rows tr:nth-child(6) .view-button').click();
+        setInput('view-scale','0');
+        clickId('view-apply');
+    `);
+    assert.match(await evaluate("textOf('view-error')"), /不能为零/);
+    await evaluate("setInput('view-scale','0.01'); clickId('view-apply')");
+    assert.equal(await evaluate('document.querySelector(\'#field-rows [aria-label="温度 工程量"]\').value'), '2.56');
     await evaluate(`
         const library = document.getElementById('profile-list');
         library.value = '电源设置';
@@ -246,7 +305,7 @@ const fail = err => {
 setTimeout(() => fail('Electron 测试超时'), 35000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
-        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态与离线联调通过');
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态、站控工程量、枚举、状态位与离线联调通过');
         app.exit(0);
     }).catch(fail));
 });

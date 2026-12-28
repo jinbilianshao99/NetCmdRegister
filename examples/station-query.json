@@ -1,0 +1,203 @@
+{
+  "version": 2,
+  "name": "站控 · 遥测查询",
+  "request": [
+    {
+      "name": "帧头",
+      "kind": "fixed",
+      "size": 2,
+      "value": "EB 90"
+    },
+    {
+      "name": "帧长",
+      "size": 2,
+      "kind": "length",
+      "order": "be"
+    },
+    {
+      "name": "站址",
+      "kind": "data",
+      "size": 2,
+      "value": "00 01"
+    },
+    {
+      "name": "流水号",
+      "kind": "data",
+      "size": 2,
+      "value": "00 01"
+    },
+    {
+      "name": "命令",
+      "kind": "fixed",
+      "size": 1,
+      "value": "10"
+    },
+    {
+      "name": "校验",
+      "size": 2,
+      "kind": "check",
+      "algorithm": "modbus",
+      "order": "le",
+      "range": "field",
+      "startField": "站址"
+    },
+    {
+      "name": "帧尾",
+      "kind": "fixed",
+      "size": 2,
+      "value": "0D 0A"
+    }
+  ],
+  "response": [
+    {
+      "name": "帧头",
+      "kind": "fixed",
+      "size": 2,
+      "value": "EB 90"
+    },
+    {
+      "name": "帧长",
+      "size": 2,
+      "kind": "length",
+      "order": "be"
+    },
+    {
+      "name": "站址",
+      "size": 2,
+      "kind": "copy",
+      "source": "站址"
+    },
+    {
+      "name": "流水号",
+      "size": 2,
+      "kind": "copy",
+      "source": "流水号"
+    },
+    {
+      "name": "命令",
+      "kind": "fixed",
+      "size": 1,
+      "value": "90"
+    },
+    {
+      "name": "温度",
+      "kind": "data",
+      "size": 2,
+      "value": "FF C9",
+      "view": {
+        "kind": "scale",
+        "order": "be",
+        "signed": true,
+        "scale": "0.1",
+        "offset": "0",
+        "unit": "℃"
+      }
+    },
+    {
+      "name": "电压",
+      "kind": "data",
+      "size": 2,
+      "value": "00 F5",
+      "view": {
+        "kind": "scale",
+        "order": "be",
+        "signed": false,
+        "scale": "0.1",
+        "offset": "0",
+        "unit": "V"
+      }
+    },
+    {
+      "name": "工作模式",
+      "kind": "data",
+      "size": 1,
+      "value": "01",
+      "view": {
+        "kind": "enum",
+        "order": "be",
+        "items": [
+          {
+            "code": "0",
+            "label": "待机"
+          },
+          {
+            "code": "1",
+            "label": "本地"
+          },
+          {
+            "code": "2",
+            "label": "远程"
+          }
+        ]
+      }
+    },
+    {
+      "name": "状态字",
+      "kind": "data",
+      "size": 2,
+      "value": "00 03",
+      "view": {
+        "kind": "bits",
+        "order": "be",
+        "items": [
+          {
+            "code": "0",
+            "label": "接收锁定"
+          },
+          {
+            "code": "1",
+            "label": "时钟同步"
+          },
+          {
+            "code": "8",
+            "label": "过温告警"
+          },
+          {
+            "code": "9",
+            "label": "电源告警"
+          }
+        ]
+      }
+    },
+    {
+      "name": "校验",
+      "size": 2,
+      "kind": "check",
+      "algorithm": "modbus",
+      "order": "le",
+      "range": "field",
+      "startField": "站址"
+    },
+    {
+      "name": "帧尾",
+      "kind": "fixed",
+      "size": 2,
+      "value": "0D 0A"
+    }
+  ],
+  "state": {
+    "device": "站址",
+    "bindings": [
+      {
+        "key": "温度",
+        "source": "",
+        "target": "温度"
+      },
+      {
+        "key": "电压",
+        "source": "",
+        "target": "电压"
+      },
+      {
+        "key": "工作模式",
+        "source": "",
+        "target": "工作模式"
+      },
+      {
+        "key": "状态字",
+        "source": "",
+        "target": "状态字"
+      }
+    ]
+  }
+}
