@@ -109,12 +109,16 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
     function renderFields() {
         const rows = draft[side];
         const body = $('field-rows');
-        body.replaceChildren();
+        const fragment = document.createDocumentFragment();
         $('show-request').setAttribute('aria-pressed', String(side === 'request'));
         $('show-response').setAttribute('aria-pressed', String(side === 'response'));
         rows.forEach((f, i) => {
-            const row = body.insertRow();
-            const cells = Array.from({ length: 7 }, () => row.insertCell());
+            const row = document.createElement('tr');
+            const cells = Array.from({ length: 7 }, () => {
+                const td = document.createElement('td');
+                row.appendChild(td);
+                return td;
+            });
             const control = (col, tag, title) => {
                 const el = document.createElement(tag);
                 el.setAttribute('aria-label', (i + 1) + ' · ' + title);
@@ -225,7 +229,9 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             button('↑', '上移', i === 0, () => rows.splice(i - 1, 0, ...rows.splice(i, 1)));
             button('↓', '下移', i === rows.length - 1, () => rows.splice(i + 1, 0, ...rows.splice(i, 1)));
             button('×', '删除', rows.length === 1, () => rows.splice(i, 1));
+            fragment.appendChild(row);
         });
+        body.replaceChildren(fragment);
         renderBindings();
         refreshOffsets();
         preview();
@@ -233,10 +239,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
 
     function renderLibrary() {
         const list = $('profile-list');
-        list.replaceChildren(new window.Option('切换已保存模板', ''));
-        $('rule-list').replaceChildren();
+        const optionFrag = document.createDocumentFragment();
+        const ruleFrag = document.createDocumentFragment();
+        optionFrag.appendChild(new window.Option('切换已保存模板', ''));
         for (const profile of saved) {
-            list.add(new window.Option(profile.name, profile.name));
+            optionFrag.appendChild(new window.Option(profile.name, profile.name));
             const label = document.createElement('label');
             const box = document.createElement('input');
             box.type = 'checkbox';
@@ -247,9 +254,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
                 restoreCases();
             };
             label.append(box, ' ' + profile.name);
-            $('rule-list').append(label);
+            ruleFrag.appendChild(label);
         }
-        if (!saved.length) $('rule-list').textContent = '请先保存一份模板。';
+        list.replaceChildren(optionFrag);
+        if (saved.length) $('rule-list').replaceChildren(ruleFrag);
+        else $('rule-list').textContent = '请先保存一份模板。';
     }
 
     function load(profile, imported = false) {
@@ -403,8 +412,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             changed();
         };
         $('state-mode').textContent = config ? '设备状态 · ' + config.bindings.length : '设备状态';
-        $('bindings').replaceChildren();
-        if (!config) return;
+        if (!config) {
+            $('bindings').replaceChildren();
+            return;
+        }
+        const bindFrag = document.createDocumentFragment();
         for (const [i, item] of config.bindings.entries()) {
             const row = document.createElement('div');
             row.className = 'binding-row';
@@ -433,8 +445,9 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
                 changed(true);
             };
             row.append('请求写入', source, '变量', key, '响应读取', target, remove);
-            $('bindings').append(row);
+            bindFrag.appendChild(row);
         }
+        $('bindings').replaceChildren(bindFrag);
     }
 
     action('state-mode', () => {
@@ -514,6 +527,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
         const results = P.runScenario(chosen(), $('scenario').value);
         let passed = 0;
         let failed = 0;
+        const fragment = document.createDocumentFragment();
         for (const [i, result] of results.entries()) {
             if (result.error) failed++;
             else if (result.checked) passed++;
@@ -527,8 +541,9 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register }) => 
             const description = document.createElement('code');
             description.textContent = [result.summary, result.actual, result.error].filter(Boolean).join('\n');
             row.append(badge, title, description);
-            $('case-results').append(row);
+            fragment.appendChild(row);
         }
+        $('case-results').replaceChildren(fragment);
         $('case-summary').textContent = `${passed} 通过 · ${failed} 失败 · ${results.length - passed - failed} 未断言`;
         status('离线测试已完成，未影响正在运行的 UDP 会话');
     });

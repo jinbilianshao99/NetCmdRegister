@@ -6,29 +6,49 @@
         sum16: ['累加 SUM16', 2], modbus: ['CRC16/MODBUS', 2], ccitt: ['CRC16/CCITT-FALSE', 2]
     };
 
+    const HEX_TABLE = Array.from({ length: 256 }, (_, i) => i.toString(16).padStart(2, '0').toUpperCase());
+    const CRC16_MODBUS_TABLE = new Uint16Array(256);
+    const CRC16_CCITT_TABLE = new Uint16Array(256);
+    for (let i = 0; i < 256; i++) {
+        let modbus = i;
+        let ccitt = i << 8;
+        for (let j = 0; j < 8; j++) {
+            modbus = (modbus >>> 1) ^ (modbus & 1 ? 0xa001 : 0);
+            ccitt = ((ccitt << 1) ^ (ccitt & 0x8000 ? 0x1021 : 0)) & 0xffff;
+        }
+        CRC16_MODBUS_TABLE[i] = modbus;
+        CRC16_CCITT_TABLE[i] = ccitt;
+    }
+
     function checksum(kind, bytes) {
         if (typeof kind !== 'string' || !Object.hasOwn(algorithms, kind)) throw new Error('未知校验算法');
-        if (kind === 'modbus' || kind === 'ccitt') {
+        const len = bytes.length;
+        if (kind === 'modbus') {
             let crc = 0xffff;
-            for (const byte of bytes) {
-                if (kind === 'modbus') {
-                    crc ^= byte;
-                    for (let i = 0; i < 8; i++) crc = (crc >>> 1) ^ (crc & 1 ? 0xa001 : 0);
-                } else {
-                    crc ^= byte << 8;
-                    for (let i = 0; i < 8; i++) crc = ((crc << 1) ^ (crc & 0x8000 ? 0x1021 : 0)) & 0xffff;
-                }
-            }
+            for (let i = 0; i < len; i++) crc = (crc >>> 8) ^ CRC16_MODBUS_TABLE[(crc ^ bytes[i]) & 0xff];
+            return crc;
+        }
+        if (kind === 'ccitt') {
+            let crc = 0xffff;
+            for (let i = 0; i < len; i++) crc = ((crc << 8) & 0xffff) ^ CRC16_CCITT_TABLE[((crc >>> 8) ^ bytes[i]) & 0xff];
             return crc;
         }
         let result = 0;
-        for (const byte of bytes) result = kind === 'xor' ? result ^ byte : result + byte;
+        if (kind === 'xor') {
+            for (let i = 0; i < len; i++) result ^= bytes[i];
+            return result & 0xff;
+        }
+        for (let i = 0; i < len; i++) result += bytes[i];
         if (kind === 'lrc') result = -result;
         return result & (kind === 'sum16' ? 0xffff : 0xff);
     }
 
     function hex(bytes) {
-        return Array.from(bytes, b => b.toString(16).padStart(2, '0')).join(' ').toUpperCase();
+        const len = bytes.length;
+        if (!len) return '';
+        let out = HEX_TABLE[bytes[0]];
+        for (let i = 1; i < len; i++) out += ' ' + HEX_TABLE[bytes[i]];
+        return out;
     }
 
     function parse(text) {
@@ -37,7 +57,10 @@
         if (!value || value.length % 2 || !/^[a-f0-9]+$/i.test(value) || value.length > 8192) {
             throw new Error('请输入完整 HEX 字节，最多 4096 字节');
         }
-        return Uint8Array.from(value.match(/../g), b => parseInt(b, 16));
+        const count = value.length >>> 1;
+        const out = new Uint8Array(count);
+        for (let i = 0; i < count; i++) out[i] = parseInt(value.slice(i * 2, i * 2 + 2), 16);
+        return out;
     }
 
     function integer(value, field) {
@@ -128,14 +151,23 @@
         const known = fields.filter(f => f.kind === 'fixed' || f.kind === 'length');
         function matches(bytes) {
             if (bytes.length !== size) return false;
-            for (const f of known) {
-                for (let i = f.offset; i < f.offset + f.size; i++) {
+            for (let k = 0; k < known.length; k++) {
+                const f = known[k];
+                const end = f.offset + f.size;
+                for (let i = f.offset; i < end; i++) {
                     if (base[i] !== bytes[i]) return false;
                 }
             }
-            for (const f of checks) {
-                const expected = checkBytes(f, bytes);
-                if (expected.some((b, i) => b !== bytes[f.offset + i])) return false;
+            for (let k = 0; k < checks.length; k++) {
+                const f = checks[k];
+                const sum = checksum(f.algorithm, bytes.subarray(f.start, f.end + 1));
+                if (f.size === 1) {
+                    if (bytes[f.offset] !== sum) return false;
+                } else if (f.order === 'le') {
+                    if (bytes[f.offset] !== (sum & 0xff) || bytes[f.offset + 1] !== (sum >>> 8)) return false;
+                } else if (bytes[f.offset] !== (sum >>> 8) || bytes[f.offset + 1] !== (sum & 0xff)) {
+                    return false;
+                }
             }
             return true;
         }
@@ -201,8 +233,12 @@
         const rules = profiles.map(compile);
         const schema = new Map();
         const memory = new Map();
+        const rulesBySize = new Map();
         for (const rule of rules) {
             if (!rule.request.fields.some(f => f.kind === 'fixed')) throw new Error(rule.name + ' 请求至少需要一个固定字段');
+            const bucket = rulesBySize.get(rule.request.size);
+            if (bucket) bucket.push(rule);
+            else rulesBySize.set(rule.request.size, [rule]);
             if (!rule.state) continue;
             for (const { key, width, to } of rule.state.bindings) {
                 const addrSize = rule.state.device.size;
@@ -229,29 +265,46 @@
             }
         }
         function respond(bytes) {
-            const matches = rules.filter(r => r.request.matches(bytes));
-            if (!matches.length) return null;
-            if (matches.length > 1) return { error: '多条请求规则同时命中，已跳过应答' };
-            const rule = matches[0];
+            const candidates = rulesBySize.get(bytes.length);
+            if (!candidates) return null;
+            let rule = null;
+            for (let i = 0; i < candidates.length; i++) {
+                if (candidates[i].request.matches(bytes)) {
+                    if (rule) return { error: '多条请求规则同时命中，已跳过应答' };
+                    rule = candidates[i];
+                }
+            }
+            if (!rule) return null;
             const updates = [];
             const overrides = [];
             if (rule.state) {
                 const { device, bindings } = rule.state;
                 const address = hex(bytes.subarray(device.offset, device.offset + device.size));
+                let newKeys = 0;
                 for (const { key, from, to } of bindings) {
                     const id = address + ':' + key;
                     const value = from
                         ? Uint8Array.from(bytes.subarray(from.offset, from.offset + from.size))
                         : memory.get(id)?.value || to.bytes;
-                    if (from) updates.push({ id, address, key, value });
+                    if (from) {
+                        if (!memory.has(id)) newKeys++;
+                        updates.push({ id, address, key, value });
+                    }
                     if (to) overrides.push({ offset: to.offset, value });
                 }
-                if (memory.size + updates.filter(u => !memory.has(u.id)).length > 1024) {
+                if (memory.size + newKeys > 1024) {
                     return { error: '已达到 1024 个地址与变量组合，请重置设备状态' };
                 }
             }
             const reply = rule.response.build(bytes, overrides);
-            if (rules.some(r => r.request.matches(reply))) return { error: '响应也符合请求规则，为避免循环已跳过' };
+            const replyCandidates = rulesBySize.get(reply.length);
+            if (replyCandidates) {
+                for (let i = 0; i < replyCandidates.length; i++) {
+                    if (replyCandidates[i].request.matches(reply)) {
+                        return { error: '响应也符合请求规则，为避免循环已跳过' };
+                    }
+                }
+            }
             for (const change of updates) memory.set(change.id, change);
             const result = { name: rule.name, reply };
             if (summaries) {

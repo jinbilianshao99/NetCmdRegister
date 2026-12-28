@@ -32,8 +32,11 @@ const { isValidHexPayload } = require('./utils');
 const createWindow = () => {
     // 创建浏览器窗口实例
     const win = new BrowserWindow({
-        width: 1200,    // 窗口初始宽度 (适当加宽以容纳新按钮)
-        height: 950,    // 窗口初始高度
+        width: 1280,    // 窗口初始宽度
+        height: 900,    // 窗口初始高度
+        minWidth: 960,
+        minHeight: 680,
+        backgroundColor: '#f2f5f9',
         webPreferences: {
             preload: path.join(__dirname, 'preload.js'), // 预加载脚本路径
             additionalArguments: ['--netcmd-version=' + require('./package.json').version],

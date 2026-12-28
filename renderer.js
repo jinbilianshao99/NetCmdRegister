@@ -27,6 +27,7 @@ const sendSelectedBtn = document.getElementById('send-selected-btn');
 const commandSearchInput = document.getElementById('command-search-input');
 const decodeSelect = document.getElementById('decode-select');
 const localPortInput = document.getElementById('local-port');
+const udpStatusPill = document.getElementById('udp-status-pill');
 const udpStatusIndicator = document.getElementById('udp-status-indicator');
 const udpStatusText = document.getElementById('udp-status-text');
 const toggleUdpBtn = document.getElementById('toggle-udp-btn');
@@ -45,6 +46,9 @@ const tabAddBtn = document.getElementById('tab-add-btn');
 const tabPanelList = document.getElementById('tab-panel-list');
 const tabPanelAdd = document.getElementById('tab-panel-add');
 const deleteSelectedBtn = document.getElementById('delete-selected-btn');
+const commandCountBadge = document.getElementById('command-count');
+const payloadHint = document.getElementById('payload-hint');
+const themeToggleBtn = document.getElementById('theme-toggle');
 
 // --- 工具函数 ---
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
@@ -89,10 +93,11 @@ let frozen = null;
 let rendered = 0;
 let framePending = false;
 
+const pad2 = n => (n < 10 ? '0' + n : '' + n);
+const pad3 = n => (n < 10 ? '00' + n : n < 100 ? '0' + n : '' + n);
 const formatTime = (time) => {
     const d = new Date(time);
-    return [d.getHours(), d.getMinutes(), d.getSeconds()].map(n => String(n).padStart(2, '0')).join(':')
-        + '.' + String(d.getMilliseconds()).padStart(3, '0');
+    return pad2(d.getHours()) + ':' + pad2(d.getMinutes()) + ':' + pad2(d.getSeconds()) + '.' + pad3(d.getMilliseconds());
 };
 
 const matchesFilter = row => !logFilter.value || row.type === logFilter.value;
@@ -189,41 +194,46 @@ resetLog();
 
 // --- 命令列表渲染 ---
 const renderRegisteredCommands = () => {
-    registeredCommandsList.innerHTML = '';
+    if (commandCountBadge) commandCountBadge.textContent = String(commands.length);
     const keyword = commandSearchInput ? commandSearchInput.value.trim().toLowerCase() : '';
-    const filtered = keyword
-        ? commands.map((cmd, i) => ({ cmd, i })).filter(({ cmd }) =>
-            cmd.name.toLowerCase().includes(keyword) || cmd.payload.toLowerCase().includes(keyword))
-        : commands.map((cmd, i) => ({ cmd, i }));
+    const filtered = [];
+    for (let i = 0; i < commands.length; i++) {
+        const cmd = commands[i];
+        if (!keyword || cmd.name.toLowerCase().includes(keyword) || cmd.payload.toLowerCase().includes(keyword)) {
+            filtered.push({ cmd, index: i });
+        }
+    }
     if (commands.length === 0) {
-        registeredCommandsList.innerHTML = `<li class="text-slate-400 text-center p-4">暂无命令，请在"添加/编辑"页签中新增。</li>`;
+        registeredCommandsList.innerHTML = `<li class="cmd-empty">暂无命令，请在「添加 / 编辑」页签中新增。</li>`;
     } else if (filtered.length === 0) {
-        registeredCommandsList.innerHTML = `<li class="text-slate-400 text-center p-4">没有匹配 "${NCU.escapeHtml(keyword)}" 的命令。</li>`;
+        registeredCommandsList.innerHTML = `<li class="cmd-empty">没有匹配 "${NCU.escapeHtml(keyword)}" 的命令。</li>`;
     } else {
-        filtered.forEach(({ cmd, i: index }) => {
+        const fragment = document.createDocumentFragment();
+        for (const { cmd, index } of filtered) {
             const li = document.createElement('li');
-            li.className = 'flex justify-between items-center bg-slate-100 p-2 rounded-md shadow-sm text-sm hover:bg-slate-200 transition-colors';
+            li.className = 'cmd-item';
             const safeName = NCU.escapeHtml(cmd.name);
             const safePayload = NCU.escapeHtml(cmd.payload);
             li.innerHTML = `
-                <div class="flex items-center flex-grow overflow-hidden">
-                    <input type="checkbox" class="command-checkbox mx-2 h-4 w-4 rounded border-slate-300 text-slate-600 focus:ring-slate-500 flex-shrink-0" data-index="${index}">
-                    <div class="flex-grow overflow-hidden">
-                        <span class="font-bold text-slate-800 truncate block">${safeName}</span>
-                        <p class="text-slate-500 truncate font-mono text-xs">${safePayload}</p>
+                <div class="cmd-item-main">
+                    <input type="checkbox" class="checkbox-input command-checkbox" data-index="${index}">
+                    <div class="cmd-item-info">
+                        <span class="cmd-item-name">${safeName}</span>
+                        <p class="cmd-item-payload">${safePayload}</p>
                     </div>
                 </div>
-                <div class="flex space-x-2 ml-2 flex-shrink-0">
-                    <button class="send-btn bg-green-500 hover:bg-green-600 text-white text-xs px-2 py-1 rounded shadow-sm" data-index="${index}">发送</button>
-                    <button class="edit-btn text-slate-600 hover:text-slate-800 transition-colors p-1" title="编辑" data-index="${index}">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
+                <div class="cmd-item-actions">
+                    <button class="send-btn" data-index="${index}">发送</button>
+                    <button class="edit-btn" title="编辑" aria-label="编辑 ${safeName}" data-index="${index}">
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
                     </button>
-                    <button class="delete-btn text-red-500 hover:text-red-700 transition-colors p-1" title="删除" data-index="${index}">
-                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
+                    <button class="delete-btn" title="删除" aria-label="删除 ${safeName}" data-index="${index}">
+                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
                     </button>
                 </div>`;
-            registeredCommandsList.appendChild(li);
-        });
+            fragment.appendChild(li);
+        }
+        registeredCommandsList.replaceChildren(fragment);
     }
     updateSelectAllCheckboxState();
 };
@@ -266,21 +276,12 @@ const updateServerStatusUI = (running, port = null) => {
     localPortInput.disabled = running;
     if (running) localPortInput.value = port;
     const btnSpan = toggleUdpBtn.querySelector('span');
-    if (running) {
-        udpStatusIndicator.classList.replace('bg-red-500', 'bg-green-500');
-        udpStatusText.textContent = `运行中 (端口: ${port})`;
-        udpStatusText.classList.replace('text-red-500', 'text-green-500');
-        btnSpan.textContent = '停止服务';
-        toggleUdpBtn.classList.replace('bg-green-600', 'bg-red-600');
-        toggleUdpBtn.classList.replace('hover:bg-green-700', 'hover:bg-red-700');
-    } else {
-        udpStatusIndicator.classList.replace('bg-green-500', 'bg-red-500');
-        udpStatusText.textContent = '服务已停止';
-        udpStatusText.classList.replace('text-green-500', 'text-red-500');
-        btnSpan.textContent = '启动服务';
-        toggleUdpBtn.classList.replace('bg-red-600', 'bg-green-600');
-        toggleUdpBtn.classList.replace('hover:bg-red-700', 'hover:bg-green-700');
-    }
+    if (udpStatusPill) udpStatusPill.classList.toggle('is-running', running);
+    udpStatusIndicator.classList.toggle('is-running', running);
+    udpStatusText.textContent = running ? `运行中 (端口: ${port})` : '服务已停止';
+    btnSpan.textContent = running ? '停止服务' : '启动服务';
+    toggleUdpBtn.classList.toggle('btn-danger', running);
+    toggleUdpBtn.classList.toggle('btn-success', !running);
 };
 
 // --- TAB 切换 ---
@@ -322,6 +323,7 @@ const handleAddCommand = () => {
     commandNameInput.value = '';
     commandPayloadTextarea.value = '';
     addCommandBtn.querySelector('span').textContent = '添加/更新命令';
+    updatePayloadHint();
     saveCommands();
     renderRegisteredCommands();
     selectAllCheckbox.checked = false;
@@ -376,6 +378,7 @@ const handleRegisteredListActions = (e) => {
         commandNameInput.value = cmd.name;
         commandPayloadTextarea.value = cmd.payload;
         addCommandBtn.querySelector('span').textContent = `更新 "${cmd.name}"`;
+        updatePayloadHint();
         switchTab('add');
     } else if (target.classList.contains('send-btn')) {
         const cmd = commands[idx];
@@ -541,38 +544,68 @@ const handleToggleScheduledSend = () => {
 
 // UI 更新定时状态
 const updateScheduledSendUI = () => {
+    const running = Boolean(schedule);
     for (const field of [sendSelectedBtn, sendIntervalInput, roundInput, destIpInput, destPortInput, protocolSelect]) {
-        field.disabled = !!schedule;
+        field.disabled = running;
     }
-    if (schedule) {
-        scheduledSendBtnText.textContent = '停止定时';
-        toggleScheduledSendBtn.classList.replace('bg-indigo-600', 'bg-red-600');
-        toggleScheduledSendBtn.classList.replace('hover:bg-indigo-700', 'hover:bg-red-700');
-        playIcon.classList.add('hidden');
-        stopIcon.classList.remove('hidden');
-    } else {
-        scheduledSendBtnText.textContent = '开始定时';
-        toggleScheduledSendBtn.classList.replace('bg-red-600', 'bg-indigo-600');
-        toggleScheduledSendBtn.classList.replace('hover:bg-red-700', 'hover:bg-indigo-700');
-        playIcon.classList.remove('hidden');
-        stopIcon.classList.add('hidden');
-    }
+    scheduledSendBtnText.textContent = running ? '停止定时' : '开始定时';
+    toggleScheduledSendBtn.classList.toggle('btn-danger', running);
+    toggleScheduledSendBtn.classList.toggle('btn-primary', !running);
+    playIcon.classList.toggle('hidden', running);
+    stopIcon.classList.toggle('hidden', !running);
 };
 
 // 发送间隔提示
 const handleIntervalChange = (e) => {
     const val = parseInt(e.target.value, 10);
-    if (!isNaN(val) && val < 20) {
-        intervalWarning.classList.remove('hidden');
-        intervalWarning.classList.add('flex');
-    } else {
-        intervalWarning.classList.add('hidden');
-        intervalWarning.classList.remove('flex');
+    intervalWarning.classList.toggle('hidden', isNaN(val) || val >= 20);
+};
+
+// 命令内容 HEX 实时校验提示
+const updatePayloadHint = () => {
+    if (!payloadHint) return;
+    const raw = commandPayloadTextarea.value.trim();
+    if (!raw) {
+        payloadHint.textContent = '';
+        payloadHint.classList.remove('is-valid', 'is-invalid');
+        return;
+    }
+    const valid = NCU.isValidHexPayload(raw);
+    payloadHint.classList.toggle('is-valid', valid);
+    payloadHint.classList.toggle('is-invalid', !valid);
+    payloadHint.textContent = valid
+        ? `${raw.replace(/\s/g, '').length / 2} B · HEX 合法`
+        : 'HEX 格式需为偶数位十六进制字节';
+};
+
+// 主题切换（浅色 / 深色）
+const syncThemeIcons = (dark) => {
+    if (!themeToggleBtn) return;
+    themeToggleBtn.querySelector('.theme-icon-moon')?.classList.toggle('hidden', dark);
+    themeToggleBtn.querySelector('.theme-icon-sun')?.classList.toggle('hidden', !dark);
+    themeToggleBtn.setAttribute('aria-pressed', String(dark));
+};
+
+const applyTheme = (theme) => {
+    const dark = theme === 'dark';
+    if (dark) document.documentElement.dataset.theme = 'dark';
+    else delete document.documentElement.dataset.theme;
+    syncThemeIcons(dark);
+    try {
+        localStorage.setItem('netCmdTheme', dark ? 'dark' : 'light');
+    } catch {
+        // 忽略存储受限环境
     }
 };
 
+syncThemeIcons(document.documentElement.dataset.theme === 'dark');
+themeToggleBtn?.addEventListener('click', () => {
+    applyTheme(document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark');
+});
+
 // --- 绑定事件 ---
 addCommandBtn.addEventListener('click', handleAddCommand);
+commandPayloadTextarea.addEventListener('input', updatePayloadHint);
 registeredCommandsList.addEventListener('click', handleRegisteredListActions);
 toggleUdpBtn.addEventListener('click', handleToggleUdpService);
 selectAllCheckbox.addEventListener('click', handleSelectAll);
@@ -583,7 +616,10 @@ toggleScheduledSendBtn.addEventListener('click', handleToggleScheduledSend);
 sendIntervalInput.addEventListener('input', handleIntervalChange);
 commandSearchInput.addEventListener('input', renderRegisteredCommands);
 tabListBtn.addEventListener('click', () => switchTab('list'));
-tabAddBtn.addEventListener('click', () => switchTab('add'));
+tabAddBtn.addEventListener('click', () => {
+    updatePayloadHint();
+    switchTab('add');
+});
 deleteSelectedBtn.addEventListener('click', () => {
     const checked = document.querySelectorAll('.command-checkbox:checked');
     if (checked.length === 0) {
@@ -631,6 +667,7 @@ window.setupProtocolStudio({
         commandNameInput.value = name;
         commandPayloadTextarea.value = payload;
         addCommandBtn.querySelector('span').textContent = '添加/更新命令';
+        updatePayloadHint();
         switchTab('add');
         commandNameInput.focus();
     },

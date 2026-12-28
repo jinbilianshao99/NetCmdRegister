@@ -3,93 +3,129 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta author="jinbilianshao">
+    <meta name="description" content="NetCmdRegister 网络命令注册器：UDP / TCP 十六进制命令调试、批量定时下发与协议模拟台">
+    <meta name="author" content="jinbilianshao">
     <title>NetCmdRegister - 网络命令注册器</title>
-    <script src="tailwindcss.js"></script>
+    <script>
+        try {
+            if (localStorage.getItem('netCmdTheme') === 'dark') {
+                document.documentElement.dataset.theme = 'dark';
+            }
+        } catch {
+            // 忽略存储受限环境
+        }
+    </script>
     <link rel="stylesheet" href="styles.css">
-    <style>
-        /* 自定义滚动条样式 */
-        .custom-scrollbar::-webkit-scrollbar {
-            width: 8px;
-            height: 8px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb {
-            background-color: rgba(156, 163, 175, 0.6); /* Tailwind gray-400 */
-            border-radius: 6px;
-        }
-        .custom-scrollbar::-webkit-scrollbar-thumb:hover {
-            background-color: rgba(107, 114, 128, 0.8); /* Tailwind gray-500 */
-        }
-        .custom-scrollbar::-webkit-scrollbar-track {
-            background: transparent;
-        }
-    </style>
 </head>
-<body class="bg-slate-50 font-sans text-slate-800 flex flex-col min-h-screen">
+<body>
 
-    <div class="max-w-7xl mx-auto p-4 md:p-6 lg:p-8 flex-grow w-full">
-        <header class="text-center mb-6">
-            <h1 class="text-4xl font-bold text-slate-900">网络命令注册器 <span id="app-version"></span></h1>
-            <div class="studio-entry">
-                <span>UDP / TCP 命令调试与回包分析</span>
-                <button id="studio-open">协议模拟台</button>
-                <button id="quick-stop" hidden></button>
+    <header class="app-topbar">
+        <div class="app-topbar-inner">
+            <div class="brand-group">
+                <div class="brand-mark" aria-hidden="true">
+                    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+                        <rect x="3" y="4" width="18" height="6" rx="2"/>
+                        <rect x="3" y="14" width="18" height="6" rx="2"/>
+                        <path d="M7 7h.01M7 17h.01M12 10v4"/>
+                    </svg>
+                </div>
+                <div class="brand-copy">
+                    <div class="brand-title-row">
+                        <h1 class="app-title">网络命令注册器</h1>
+                        <span id="app-version"></span>
+                    </div>
+                    <p class="brand-subtitle">UDP / TCP 命令调试、十六进制报文管理与协议模拟台</p>
+                </div>
             </div>
-        </header>
+            <div class="studio-entry">
+                <button id="quick-stop" class="btn btn-sm" hidden></button>
+                <button id="studio-open" class="btn btn-primary">
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path d="M5 4a1 1 0 00-2 0v7.268a2 2 0 000 3.464V16a1 1 0 102 0v-1.268a2 2 0 000-3.464V4zM11 4a1 1 0 10-2 0v1.268a2 2 0 000 3.464V16a1 1 0 102 0V8.732a2 2 0 000-3.464V4zM16 3a1 1 0 011 1v7.268a2 2 0 010 3.464V16a1 1 0 11-2 0v-1.268a2 2 0 010-3.464V4a1 1 0 011-1z"/>
+                    </svg>
+                    <span>协议模拟台</span>
+                </button>
+                <button id="theme-toggle" class="btn btn-icon" type="button" title="切换深浅主题" aria-label="切换深浅主题">
+                    <svg class="theme-icon-moon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path d="M17.293 13.293A8 8 0 016.707 2.707a8.001 8.001 0 1010.586 10.586z"/>
+                    </svg>
+                    <svg class="theme-icon-sun hidden" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                        <path fill-rule="evenodd" d="M10 2a1 1 0 011 1v1a1 1 0 11-2 0V3a1 1 0 011-1zm4 8a4 4 0 11-8 0 4 4 0 018 0zm-.464 4.95l.707.707a1 1 0 001.414-1.414l-.707-.707a1 1 0 00-1.414 1.414zm2.12-10.607a1 1 0 010 1.414l-.706.707a1 1 0 11-1.414-1.414l.707-.707a1 1 0 011.414 0zM17 11a1 1 0 100-2h-1a1 1 0 100 2h1zm-7 4a1 1 0 011 1v1a1 1 0 11-2 0v-1a1 1 0 011-1zM5.05 6.464A1 1 0 106.465 5.05l-.708-.707a1 1 0 00-1.414 1.414l.707.707zm1.414 8.486l-.707.707a1 1 0 01-1.414-1.414l.707-.707a1 1 0 011.414 1.414zM4 11a1 1 0 100-2H3a1 1 0 000 2h1z" clip-rule="evenodd"/>
+                    </svg>
+                </button>
+            </div>
+        </div>
+    </header>
 
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 h-full">
+    <main class="app-shell">
+        <div class="workspace-grid">
 
-            <!-- 左侧区域 -->
-            <div class="lg:col-span-2 space-y-6">
+            <!-- 左侧操作区 -->
+            <div class="workspace-left">
 
-                <!-- 服务控制 -->
-                <section class="bg-white p-6 rounded-xl shadow-md ring-1 ring-slate-200">
-                    <h2 class="text-2xl font-semibold text-slate-700 mb-4 border-b border-slate-200 pb-3">UDP 主动上报监听</h2>
-                    <div class="flex items-center justify-between flex-wrap gap-4">
-                        <div class="flex items-center space-x-3">
-                            <div id="udp-status-indicator" class="w-4 h-4 rounded-full bg-red-500 transition-colors"></div>
-                            <span id="udp-status-text" class="font-semibold text-red-500 transition-colors">服务已停止</span>
-                        </div>
-                        <div class="flex items-center space-x-4">
-                            <div class="flex items-center">
-                                <label for="local-port" class="mr-2 text-sm font-medium text-slate-600">本地监听端口:</label>
-                                <input type="number" id="local-port" value="8001" class="w-24 rounded-md border-slate-300 shadow-sm p-2 text-sm focus:ring-slate-500 focus:border-slate-500">
+                <!-- UDP 监听控制 -->
+                <section class="panel-card panel-card-padded">
+                    <div class="listener-bar">
+                        <div class="listener-left">
+                            <h2 class="panel-title">
+                                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                    <path fill-rule="evenodd" d="M5.05 3.636a1 1 0 010 1.414 7 7 0 000 9.9 1 1 0 11-1.414 1.414 9 9 0 010-12.728 1 1 0 011.414 0zm9.9 0a1 1 0 011.414 0 9 9 0 010 12.728 1 1 0 11-1.414-1.414 7 7 0 000-9.9 1 1 0 010-1.414zM7.879 6.464a1 1 0 010 1.414 3 3 0 000 4.243 1 1 0 11-1.415 1.414 5 5 0 010-7.07 1 1 0 011.415 0zm4.242 0a1 1 0 011.415 0 5 5 0 010 7.072 1 1 0 01-1.415-1.415 3 3 0 000-4.242 1 1 0 010-1.415zM10 9a1 1 0 011 1v.01a1 1 0 11-2 0V10a1 1 0 011-1z" clip-rule="evenodd"/>
+                                </svg>
+                                <span>UDP 主动上报监听</span>
+                            </h2>
+                            <div id="udp-status-pill" class="status-pill">
+                                <span id="udp-status-indicator" class="status-dot"></span>
+                                <span id="udp-status-text">服务已停止</span>
                             </div>
-                            <button id="toggle-udp-btn" class="bg-green-600 text-white py-2 px-4 rounded-md font-bold hover:bg-green-700 transition-all shadow-md flex items-center space-x-2">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg>
+                        </div>
+                        <div class="listener-right">
+                            <div class="inline-field">
+                                <label for="local-port">本地端口</label>
+                                <input type="number" id="local-port" value="8001" min="1" max="65535" class="form-control mono port-input">
+                            </div>
+                            <button id="toggle-udp-btn" class="btn btn-success">
+                                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                    <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/>
+                                </svg>
                                 <span>启动服务</span>
                             </button>
                         </div>
                     </div>
                 </section>
 
-                <!-- 命令列表 -->
-                <section class="bg-white rounded-xl shadow-md ring-1 ring-slate-200">
-                    <div class="border-b border-slate-200">
-                        <nav class="-mb-px flex space-x-6 px-6" aria-label="Tabs">
-                            <button id="tab-list-btn" class="tab-btn active shrink-0 border-b-2 py-4 px-1 text-base font-medium" data-tab="list">
-                                命令列表
+                <!-- 命令列表与编辑 -->
+                <section class="panel-card commands-card">
+                    <div class="tab-bar">
+                        <nav class="tab-nav" aria-label="命令视图切换">
+                            <button id="tab-list-btn" class="tab-btn active" data-tab="list">
+                                <span>命令列表</span>
+                                <span id="command-count" class="count-badge">0</span>
                             </button>
-                            <button id="tab-add-btn" class="tab-btn shrink-0 border-b-2 py-4 px-1 text-base font-medium" data-tab="add">
-                                添加/编辑
+                            <button id="tab-add-btn" class="tab-btn" data-tab="add">
+                                <span>添加 / 编辑</span>
                             </button>
                         </nav>
                     </div>
-                    
-                    <div class="p-6">
+
+                    <div class="commands-body">
                         <!-- 添加/编辑命令 -->
                         <div id="tab-panel-add" class="hidden">
-                            <div class="space-y-4 max-w-md mx-auto">
+                            <div class="add-form">
                                 <div>
-                                    <label for="command-name" class="block text-sm font-medium text-slate-600">命令名称</label>
-                                    <input type="text" id="command-name" placeholder="例如: 设备重启" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus:ring-slate-500 focus:border-slate-500">
+                                    <label for="command-name" class="field-label">命令名称</label>
+                                    <input type="text" id="command-name" placeholder="例如: 设备重启" class="form-control">
                                 </div>
                                 <div>
-                                    <label for="command-payload" class="block text-sm font-medium text-slate-600">命令内容 (十六进制)</label>
-                                    <textarea id="command-payload" rows="3" placeholder="例如: 01 02 03 FF 0A" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus:ring-slate-500 focus:border-slate-500"></textarea>
+                                    <div class="payload-meta">
+                                        <label for="command-payload" class="field-label">命令内容 (十六进制)</label>
+                                        <span id="payload-hint" class="payload-hint"></span>
+                                    </div>
+                                    <textarea id="command-payload" rows="4" placeholder="例如: 01 02 03 FF 0A" class="form-control form-textarea mono"></textarea>
                                 </div>
-                                <button id="add-command-btn" class="w-full bg-slate-600 text-white py-2 px-4 rounded-md font-bold hover:bg-slate-700 transition-colors shadow-md flex items-center justify-center space-x-2">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd" /></svg>
+                                <button id="add-command-btn" class="btn btn-primary btn-full">
+                                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <path fill-rule="evenodd" d="M10 3a1 1 0 011 1v5h5a1 1 0 110 2h-5v5a1 1 0 11-2 0v-5H4a1 1 0 110-2h5V4a1 1 0 011-1z" clip-rule="evenodd"/>
+                                    </svg>
                                     <span>添加/更新命令</span>
                                 </button>
                             </div>
@@ -97,127 +133,169 @@
 
                         <!-- 命令列表显示 -->
                         <div id="tab-panel-list">
-                            <div class="flex items-center justify-between bg-slate-100 p-2 rounded-md mb-3">
-                                <div class="flex items-center space-x-2">
-                                    <input type="checkbox" id="select-all-checkbox" class="h-4 w-4 rounded border-slate-300 text-slate-600 focus:ring-slate-500">
-                                    <label for="select-all-checkbox" class="text-sm font-medium text-slate-600">全选</label>
-                                    <input type="text" id="command-search-input" placeholder="搜索命令…" class="ml-3 w-40 rounded-md border-slate-300 shadow-sm p-1.5 text-sm focus:ring-slate-500 focus:border-slate-500">
+                            <div class="cmd-toolbar">
+                                <div class="cmd-toolbar-left">
+                                    <label for="select-all-checkbox" class="select-all-label">
+                                        <input type="checkbox" id="select-all-checkbox" class="checkbox-input">
+                                        <span>全选</span>
+                                    </label>
+                                    <div class="search-box">
+                                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                            <path fill-rule="evenodd" d="M8 4a4 4 0 100 8 4 4 0 000-8zM2 8a6 6 0 1110.89 3.476l4.817 4.817a1 1 0 01-1.414 1.414l-4.816-4.816A6 6 0 012 8z" clip-rule="evenodd"/>
+                                        </svg>
+                                        <input type="text" id="command-search-input" placeholder="搜索名称或 HEX…" class="form-control form-control-sm">
+                                    </div>
                                 </div>
-                                <div class="flex items-center space-x-2">
-                                    <button id="import-commands-btn" title="导入配置" class="text-xs bg-blue-600 text-white p-2 rounded-md font-bold hover:bg-blue-700 transition-colors shadow-sm flex items-center space-x-1">
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM6.293 6.707a1 1 0 010-1.414l3-3a1 1 0 011.414 0l3 3a1 1 0 01-1.414 1.414L11 5.414V13a1 1 0 11-2 0V5.414L7.707 6.707a1 1 0 01-1.414 0z" clip-rule="evenodd" /></svg>
+                                <div class="cmd-toolbar-actions">
+                                    <button id="import-commands-btn" title="导入配置" class="btn btn-sm">
+                                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                            <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zM6.293 6.707a1 1 0 010-1.414l3-3a1 1 0 011.414 0l3 3a1 1 0 01-1.414 1.414L11 5.414V13a1 1 0 11-2 0V5.414L7.707 6.707a1 1 0 01-1.414 0z" clip-rule="evenodd"/>
+                                        </svg>
                                         <span>导入</span>
                                     </button>
-                                    <button id="export-commands-btn" title="导出配置" class="text-xs bg-slate-500 text-white p-2 rounded-md font-bold hover:bg-slate-600 transition-colors shadow-sm flex items-center space-x-1">
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd" /></svg>
+                                    <button id="export-commands-btn" title="导出配置" class="btn btn-sm">
+                                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                            <path fill-rule="evenodd" d="M3 17a1 1 0 011-1h12a1 1 0 110 2H4a1 1 0 01-1-1zm3.293-7.707a1 1 0 011.414 0L9 10.586V3a1 1 0 112 0v7.586l1.293-1.293a1 1 0 111.414 1.414l-3 3a1 1 0 01-1.414 0l-3-3a1 1 0 010-1.414z" clip-rule="evenodd"/>
+                                        </svg>
                                         <span>导出</span>
                                     </button>
-                                    <button id="delete-selected-btn" title="删除所选" class="text-xs bg-red-600 text-white p-2 rounded-md font-bold hover:bg-red-700 transition-colors shadow-sm flex items-center space-x-1">
-                                        <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" fill="currentColor" viewBox="0 0 20 20"><path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H3a1 1 0 000 2h14a1 1 0 100-2h-2V3a1 1 0 00-1-1H6zm3 6a1 1 0 012 0v6a1 1 0 11-2 0V8zm-4 0a1 1 0 012 0v6a1 1 0 11-2 0V8zm8 0a1 1 0 012 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd"/></svg>
+                                    <button id="delete-selected-btn" title="删除所选" class="btn btn-sm btn-danger-soft">
+                                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                            <path fill-rule="evenodd" d="M6 2a1 1 0 00-1 1v1H3a1 1 0 000 2h14a1 1 0 100-2h-2V3a1 1 0 00-1-1H6zm3 6a1 1 0 012 0v6a1 1 0 11-2 0V8zm-4 0a1 1 0 012 0v6a1 1 0 11-2 0V8zm8 0a1 1 0 012 0v6a1 1 0 11-2 0V8z" clip-rule="evenodd"/>
+                                        </svg>
                                         <span>删除所选</span>
                                     </button>
                                 </div>
                             </div>
-                            <ul id="registered-commands-list" class="space-y-2 min-h-[10rem] max-h-64 overflow-y-auto custom-scrollbar border p-2 rounded-md bg-slate-50"></ul>
+                            <ul id="registered-commands-list" class="cmd-list custom-scrollbar"></ul>
                         </div>
                     </div>
                 </section>
-                
+
                 <!-- 命令发送 -->
-                <section class="bg-white p-6 rounded-xl shadow-md ring-1 ring-slate-200">
-                    <h2 class="text-2xl font-semibold text-slate-700 mb-4 border-b border-slate-200 pb-3">命令发送</h2>
-                    <div class="space-y-4">
-                        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                            <div class="min-w-0 flex-1 grid grid-cols-1 md:grid-cols-3 gap-4">
+                <section class="panel-card panel-card-padded">
+                    <div class="panel-head">
+                        <h2 class="panel-title">
+                            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z"/>
+                            </svg>
+                            <span>命令发送</span>
+                        </h2>
+                    </div>
+                    <div class="send-stack">
+                        <div class="send-row">
+                            <div class="send-fields-3">
                                 <div>
-                                    <label for="dest-ip" class="block text-sm font-medium text-slate-600">目标IP地址</label>
-                                    <input type="text" id="dest-ip" value="127.0.0.1" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus-visible:outline-indigo-500">
+                                    <label for="dest-ip" class="field-label">目标 IP 地址</label>
+                                    <input type="text" id="dest-ip" value="127.0.0.1" class="form-control mono">
                                 </div>
                                 <div>
-                                    <label for="dest-port" class="block text-sm font-medium text-slate-600">目标端口</label>
-                                    <input type="number" id="dest-port" value="8000" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus-visible:outline-indigo-500">
+                                    <label for="dest-port" class="field-label">目标端口</label>
+                                    <input type="number" id="dest-port" value="8000" min="1" max="65535" class="form-control mono">
                                 </div>
                                 <div>
-                                    <label for="protocol-select" class="block text-sm font-medium text-slate-600">协议</label>
-                                    <select id="protocol-select" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus-visible:outline-indigo-500">
+                                    <label for="protocol-select" class="field-label">传输协议</label>
+                                    <select id="protocol-select" class="form-control mono">
                                         <option value="udp" selected>UDP</option>
                                         <option value="tcp">TCP</option>
                                     </select>
                                 </div>
                             </div>
-                            <button id="send-selected-btn" class="bg-green-600 text-white h-10 px-6 rounded-md font-bold hover:bg-green-700 transition-colors shadow-md flex items-center justify-center space-x-2 flex-shrink-0 disabled:opacity-50 disabled:cursor-not-allowed">
-                                <svg xmlns="http://www.w3.org/2000/svg" class="h-5 w-5" viewBox="0 0 20 20" fill="currentColor"><path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z" /></svg>
+                            <button id="send-selected-btn" class="btn btn-success send-action-btn">
+                                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                    <path d="M10.894 2.553a1 1 0 00-1.788 0l-7 14a1 1 0 001.169 1.409l5-1.429A1 1 0 009 15.571V11a1 1 0 112 0v4.571a1 1 0 00.725.962l5 1.428a1 1 0 001.17-1.408l-7-14z"/>
+                                </svg>
                                 <span>发送所选</span>
                             </button>
                         </div>
-                        <hr class="border-slate-200">
-                        <div class="flex flex-col md:flex-row md:items-end justify-between gap-4">
-                            <div class="flex-1 min-w-0">
-                                <label for="send-interval-input" class="block text-sm font-medium text-slate-600">轮次间隔 (毫秒)</label>
-                                <input type="number" id="send-interval-input" min="1" value="1000" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus-visible:outline-indigo-500">
-                                <div id="interval-warning" class="hidden items-center space-x-1 text-xs text-orange-500 mt-1">
-                                    <svg xmlns="http://www.w3.org/2000/svg" class="h-4 w-4" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 3.001-1.742 3.001H4.42c-1.53 0-2.493-1.667-1.743-3.001l5.58-9.92zM10 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
-                                    <span>低于20ms的间隔可能不准确并大量消耗CPU。</span>
+
+                        <hr class="section-divider">
+
+                        <div>
+                            <div class="send-row">
+                                <div class="send-fields-2">
+                                    <div>
+                                        <label for="send-interval-input" class="field-label">轮次间隔 (毫秒)</label>
+                                        <input type="number" id="send-interval-input" min="1" value="1000" class="form-control mono">
+                                    </div>
+                                    <div>
+                                        <label for="round-input" class="field-label">轮数 (0 不限)</label>
+                                        <input type="number" id="round-input" min="0" value="0" class="form-control mono">
+                                    </div>
                                 </div>
+                                <button id="toggle-scheduled-send-btn" class="btn btn-primary send-action-btn">
+                                    <svg class="play-icon" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd"/>
+                                    </svg>
+                                    <svg class="stop-icon hidden" viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                        <path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd"/>
+                                    </svg>
+                                    <span id="scheduled-send-btn-text">开始定时</span>
+                                </button>
                             </div>
-                            <div class="flex-1 min-w-0">
-                                <label for="round-input" class="block text-sm font-medium text-slate-600">轮数 (0 不限)</label>
-                                <input type="number" id="round-input" min="0" value="0" class="mt-1 block w-full rounded-md border-slate-300 shadow-sm p-2 focus-visible:outline-indigo-500">
+                            <div id="interval-warning" class="interval-warning hidden">
+                                <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                    <path fill-rule="evenodd" d="M8.257 3.099c.765-1.36 2.722-1.36 3.486 0l5.58 9.92c.75 1.334-.213 3.001-1.742 3.001H4.42c-1.53 0-2.493-1.667-1.743-3.001l5.58-9.92zM10 13a1 1 0 11-2 0 1 1 0 012 0zm-1-8a1 1 0 00-1 1v3a1 1 0 002 0V6a1 1 0 00-1-1z" clip-rule="evenodd"/>
+                                </svg>
+                                <span>低于 20 ms 的间隔可能不准确并增加 CPU 占用。</span>
                             </div>
-                            <button id="toggle-scheduled-send-btn" class="bg-indigo-600 text-white h-10 px-6 rounded-md font-bold hover:bg-indigo-700 transition-colors shadow-md flex items-center justify-center space-x-2 flex-shrink-0">
-                                <svg class="h-5 w-5 play-icon" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM9.555 7.168A1 1 0 008 8v4a1 1 0 001.555.832l3-2a1 1 0 000-1.664l-3-2z" clip-rule="evenodd" /></svg>
-                                <svg class="h-5 w-5 stop-icon hidden" xmlns="http://www.w3.org/2000/svg" viewBox="0 0 20 20" fill="currentColor"><path fill-rule="evenodd" d="M10 18a8 8 0 100-16 8 8 0 000 16zM8 7a1 1 0 00-1 1v4a1 1 0 001 1h4a1 1 0 001-1V8a1 1 0 00-1-1H8z" clip-rule="evenodd" /></svg>
-                                <span id="scheduled-send-btn-text">开始定时</span>
-                            </button>
                         </div>
                     </div>
                 </section>
             </div>
 
-            <!-- 右侧日志 -->
-            <div class="lg:col-span-1 min-w-0 space-y-4 flex flex-col">
-                <section class="bg-white p-6 rounded-xl shadow-md ring-1 ring-slate-200 flex flex-col">
-                    <div class="flex flex-wrap gap-2 justify-between items-center border-b border-slate-200 pb-3 mb-4">
-                        <h2 class="text-2xl font-semibold text-slate-700">实时日志</h2>
-                        <div class="flex items-center space-x-2">
-                            <select id="decode-select" title="接收数据解码方式" class="text-xs rounded-md border-slate-300 shadow-sm p-1 focus:ring-slate-500 focus:border-slate-500">
+            <!-- 右侧实时日志 -->
+            <aside class="workspace-right">
+                <section class="panel-card log-card">
+                    <div class="panel-head">
+                        <h2 class="panel-title">
+                            <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true">
+                                <path fill-rule="evenodd" d="M2 5a2 2 0 012-2h12a2 2 0 012 2v10a2 2 0 01-2 2H4a2 2 0 01-2-2V5zm3.293 1.293a1 1 0 011.414 0l3 3a1 1 0 010 1.414l-3 3a1 1 0 01-1.414-1.414L7.586 10 5.293 7.707a1 1 0 010-1.414zM11 12a1 1 0 100 2h3a1 1 0 100-2h-3z" clip-rule="evenodd"/>
+                            </svg>
+                            <span>实时日志</span>
+                        </h2>
+                        <div class="log-header-controls">
+                            <select id="decode-select" title="接收数据解码方式" aria-label="接收数据解码方式" class="form-control form-control-sm mono">
                                 <option value="hex" selected>HEX</option>
                                 <option value="ascii">ASCII</option>
                                 <option value="utf8">UTF-8</option>
                             </select>
-                            <button id="clear-log-btn" class="bg-red-600 text-white py-1 px-3 rounded-md font-bold hover:bg-red-700 transition-colors shadow-sm text-sm">
-                                清空日志
-                            </button>
+                            <button id="clear-log-btn" class="btn btn-sm btn-danger-soft">清空日志</button>
                         </div>
                     </div>
-                    <div class="flex flex-wrap gap-2 items-center text-sm mb-3">
-                        <select id="log-filter" aria-label="日志类型" class="rounded border border-slate-300 p-1">
-                            <option value="">全部</option>
+
+                    <div class="log-toolbar">
+                        <select id="log-filter" aria-label="日志类型" class="form-control form-control-sm">
+                            <option value="">全部类型</option>
                             <option value="recv">仅接收</option>
                             <option value="sent">仅发送</option>
                             <option value="error">仅错误</option>
                             <option value="info">仅状态</option>
                         </select>
-                        <button id="pause-log" aria-pressed="false" class="rounded bg-indigo-600 hover:bg-indigo-700 text-white px-2 py-1">暂停显示</button>
-                        <button id="export-log" title="导出当前筛选结果，包含原始 HEX" class="rounded border border-slate-300 hover:bg-slate-100 px-2 py-1 disabled:opacity-50">导出 JSON</button>
+                        <button id="pause-log" aria-pressed="false" class="btn btn-sm btn-accent-soft">暂停显示</button>
+                        <button id="export-log" title="导出当前筛选结果，包含原始 HEX" class="btn btn-sm">导出 JSON</button>
                     </div>
-                    <div id="log-stats" class="text-xs text-slate-600 tabular-nums mb-2"></div>
-                    <div id="log-container" class="bg-slate-800 text-slate-200 p-3 rounded-md font-mono text-sm shadow-inner overflow-y-auto custom-scrollbar h-[600px]">
-                        <div id="log-empty-state" class="text-center text-slate-400">日志为空</div>
-                    </div>
-                    <p id="log-status" role="status" class="mt-2 text-xs text-slate-500"></p>
-                </section>
-            </div>
-        </div>
-    </div>
 
-    <footer class="text-center p-4 text-slate-500 text-sm">
+                    <div id="log-stats" class="log-stats-bar"></div>
+
+                    <div id="log-container" class="custom-scrollbar">
+                        <div id="log-empty-state">日志为空</div>
+                    </div>
+
+                    <p id="log-status" role="status" class="log-status-line"></p>
+                </section>
+            </aside>
+        </div>
+    </main>
+
+    <footer class="app-footer">
         <p>
-            <a href="https://github.com/jinbilianshao99/NetCmdRegister" target="_blank" class="font-medium hover:text-slate-700 transition-colors">GitHub 开源地址</a>
-            <span class="mx-2">·</span>
-            <a href="mailto:2013182991@qq.com" class="font-medium hover:text-slate-700 transition-colors">联系作者</a>
+            <a href="https://github.com/jinbilianshao99/NetCmdRegister" target="_blank" rel="noopener">GitHub 开源地址</a>
+            <span class="footer-sep">·</span>
+            <a href="mailto:2013182991@qq.com">联系作者</a>
         </p>
     </footer>
+
     <dialog id="studio" aria-labelledby="studio-title">
         <header>
             <div class="studio-line">
@@ -258,92 +336,93 @@
                     <div id="case-results"></div>
                 </section>
                 <section id="online-panel">
-                <p id="reply-port"></p>
-                <p>仅唯一匹配且校验通过时，从监听端口原路应答。</p>
-                <div class="studio-line">
-                    <label>允许的对端 IPv4 <input id="reply-peer" value="127.0.0.1"></label>
-                    <button id="arm" class="primary">启用应答</button>
-                    <button id="disarm">停止应答</button>
-                </div>
-                <p id="active-rules"></p>
-                <p class="hint">关闭模拟台后继续运行。修改模板后需重新启用。重新启用、停止应答或刷新窗口会清空状态。</p>
-                <div id="live-state" hidden>
+                    <p id="reply-port"></p>
+                    <p>仅唯一匹配且校验通过时，从监听端口原路应答。</p>
                     <div class="studio-line">
-                        <h3>在线设备控制</h3>
-                        <button id="refresh-state">刷新快照</button>
-                        <button id="reset-state">重置全部状态</button>
+                        <label>允许的对端 IPv4 <input id="reply-peer" value="127.0.0.1"></label>
+                        <button id="arm" class="primary">启用应答</button>
+                        <button id="disarm">停止应答</button>
                     </div>
-                    <div id="state-editor" hidden>
-                        <div class="state-controls">
-                            <label>状态变量<select id="live-key"></select></label>
-                            <label>设备地址 · HEX<input id="live-address" autocomplete="off" maxlength="96"></label>
-                            <label>输入格式<select id="live-format">
-                                <option value="hex">HEX</option>
-                                <option value="uint-be">无符号整数 · 大端</option>
-                                <option value="uint-le">无符号整数 · 小端</option>
-                                <option value="int-be">有符号整数 · 大端</option>
-                                <option value="int-le">有符号整数 · 小端</option>
-                            </select></label>
-                            <label id="live-raw">新值<input id="live-value" autocomplete="off" maxlength="192"></label>
-                        </div>
-                        <div id="live-typed" class="typed-value"></div>
+                    <p id="active-rules"></p>
+                    <p class="hint">关闭模拟台后继续运行。修改模板后需重新启用。重新启用、停止应答或刷新窗口会清空状态。</p>
+                    <div id="live-state" hidden>
                         <div class="studio-line">
-                            <span id="live-preview" role="status"></span>
-                            <button id="apply-state" class="primary right">应用到此设备</button>
-                            <button id="restore-state">恢复此变量</button>
+                            <h3>在线设备控制</h3>
+                            <button id="refresh-state">刷新快照</button>
+                            <button id="reset-state">重置全部状态</button>
                         </div>
-                        <p class="hint">下一次查询生效。后续控制报文仍可更新此值。修改前若收到新值，请刷新快照。</p>
+                        <div id="state-editor" hidden>
+                            <div class="state-controls">
+                                <label>状态变量<select id="live-key"></select></label>
+                                <label>设备地址 · HEX<input id="live-address" autocomplete="off" maxlength="96"></label>
+                                <label>输入格式<select id="live-format">
+                                    <option value="hex">HEX</option>
+                                    <option value="uint-be">无符号整数 · 大端</option>
+                                    <option value="uint-le">无符号整数 · 小端</option>
+                                    <option value="int-be">有符号整数 · 大端</option>
+                                    <option value="int-le">有符号整数 · 小端</option>
+                                </select></label>
+                                <label id="live-raw">新值<input id="live-value" autocomplete="off" maxlength="192"></label>
+                            </div>
+                            <div id="live-typed" class="typed-value"></div>
+                            <div class="studio-line">
+                                <span id="live-preview" role="status"></span>
+                                <button id="apply-state" class="primary right">应用到此设备</button>
+                                <button id="restore-state">恢复此变量</button>
+                            </div>
+                            <p class="hint">下一次查询生效。后续控制报文仍可更新此值。修改前若收到新值，请刷新快照。</p>
+                        </div>
+                        <h3>已写入的状态</h3>
+                        <output id="state-values"></output>
                     </div>
-                    <h3>已写入的状态</h3>
-                    <output id="state-values"></output>
-                </div>
                 </section>
             </section>
             <section id="editor-panel">
-            <nav class="studio-line">
-                <button id="show-request">请求帧</button>
-                <button id="show-response">响应帧</button>
-                <button id="state-mode">设备状态</button>
-                <button id="append-field" class="right">＋ 添加字段</button>
-            </nav>
-            <section id="state-panel" hidden>
-                <div class="studio-line">
-                    <label>按请求字段区分设备 <select id="device-field"></select></label>
-                    <button id="add-binding" class="right">＋ 绑定变量</button>
+                <nav class="studio-line">
+                    <button id="show-request">请求帧</button>
+                    <button id="show-response">响应帧</button>
+                    <button id="state-mode">设备状态</button>
+                    <button id="append-field" class="right">＋ 添加字段</button>
+                </nav>
+                <section id="state-panel" hidden>
+                    <div class="studio-line">
+                        <label>按请求字段区分设备 <select id="device-field"></select></label>
+                        <button id="add-binding" class="right">＋ 绑定变量</button>
+                    </div>
+                    <p>同一设备按变量名共享状态。请求写入先于响应读取，未写入时使用响应数据项的 HEX 初值。</p>
+                    <div id="bindings"></div>
+                </section>
+                <p class="hint">可按字段或字节偏移指定范围，含两端。偏移从 0 开始。留空时长度统计全帧，校验从帧头算到校验位之前。固定值参与匹配，数据项可变。</p>
+                <div class="field-scroll">
+                    <table>
+                        <thead><tr><th>偏移</th><th>字段名称</th><th>字节</th><th>类型</th><th>字段值 / 计算规则</th><th>计算起止</th><th>顺序 / 删除</th></tr></thead>
+                        <tbody id="field-rows"></tbody>
+                    </table>
                 </div>
-                <p>同一设备按变量名共享状态。请求写入先于响应读取，未写入时使用响应数据项的 HEX 初值。</p>
-                <div id="bindings"></div>
-            </section>
-            <p class="hint">可按字段或字节偏移指定范围，含两端。偏移从 0 开始。留空时长度统计全帧，校验从帧头算到校验位之前。固定值参与匹配，数据项可变。</p>
-            <div class="field-scroll">
-                <table>
-                    <thead><tr><th>偏移</th><th>字段名称</th><th>字节</th><th>类型</th><th>字段值 / 计算规则</th><th>计算起止</th><th>顺序 / 删除</th></tr></thead>
-                    <tbody id="field-rows"></tbody>
-                </table>
-            </div>
-            <section class="preview">
-                <div class="studio-line"><h3 id="preview-label">组帧预览</h3><span id="preview-size"></span></div>
-                <output id="frame-hex"></output>
-            </section>
-            <div class="studio-line">
-                <strong id="target-label"></strong>
-                <button id="send-frame" class="primary">发送当前帧</button>
-                <button id="register-frame" title="将固定 HEX 放入添加命令页，保存后可定时发送">转为普通命令</button>
-                <button id="open-decode" class="right">解析报文 / 试算应答</button>
-            </div>
-            <section id="decode-panel" hidden>
-                <textarea id="decode-input" rows="2" placeholder="粘贴完整 HEX 帧，按当前页的字段规则校验与拆解" aria-label="待解析报文"></textarea>
+                <section class="preview">
+                    <div class="studio-line"><h3 id="preview-label">组帧预览</h3><span id="preview-size"></span></div>
+                    <output id="frame-hex"></output>
+                </section>
                 <div class="studio-line">
-                    <button id="last-rx">取最近接收</button>
-                    <button id="use-preview">取当前预览</button>
-                    <button id="decode-frame" class="primary">解析并校验</button>
+                    <strong id="target-label"></strong>
+                    <button id="send-frame" class="primary">发送当前帧</button>
+                    <button id="register-frame" title="将固定 HEX 放入添加命令页，保存后可定时发送">转为普通命令</button>
+                    <button id="open-decode" class="right">解析报文 / 试算应答</button>
                 </div>
-                <output id="decode-result"></output>
-            </section>
+                <section id="decode-panel" hidden>
+                    <textarea id="decode-input" rows="2" placeholder="粘贴完整 HEX 帧，按当前页的字段规则校验与拆解" aria-label="待解析报文"></textarea>
+                    <div class="studio-line">
+                        <button id="last-rx">取最近接收</button>
+                        <button id="use-preview">取当前预览</button>
+                        <button id="decode-frame" class="primary">解析并校验</button>
+                    </div>
+                    <output id="decode-result"></output>
+                </section>
             </section>
         </div>
         <footer id="studio-status" role="status"></footer>
     </dialog>
+
     <dialog id="field-settings" aria-labelledby="view-title">
         <h2 id="view-title"></h2>
         <div class="view-grid">
@@ -379,6 +458,7 @@
             <button id="view-apply">应用格式</button>
         </div>
     </dialog>
+
     <script src="field-values.js"></script>
     <script src="protocol.js"></script>
     <script src="field-editor.js"></script>

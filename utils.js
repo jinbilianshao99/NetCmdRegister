@@ -102,6 +102,8 @@ function normalizeCommands(arr) {
     }).map(cmd => ({ name: cmd.name.trim(), payload: cmd.payload.trim() }));
 }
 
+const utf8Decoder = typeof TextDecoder !== 'undefined' ? new TextDecoder() : null;
+
 /**
  * 将十六进制字符串按指定编码解码显示
  * @param {string} rawHex - 无空格的十六进制字符串
@@ -111,21 +113,30 @@ function normalizeCommands(arr) {
 function decodeHex(rawHex, mode) {
     try {
         if (mode === 'hex') {
-            return rawHex.match(/.{1,2}/g)?.join(' ').toUpperCase() || '';
+            const len = rawHex.length;
+            if (!len) return '';
+            const upper = rawHex.toUpperCase();
+            if (len <= 2) return upper;
+            let out = upper.slice(0, 2);
+            for (let i = 2; i < len; i += 2) out += ' ' + upper.slice(i, i + 2);
+            return out;
         }
-        // contextIsolation 下的渲染进程没有 Node Buffer。
-        const bytes = new Uint8Array(rawHex.length / 2);
-        for (let i = 0; i < bytes.length; i++) {
-            bytes[i] = parseInt(rawHex.slice(i * 2, i * 2 + 2), 16);
-        }
+        const count = rawHex.length >>> 1;
         if (mode === 'ascii') {
             let text = '';
-            for (const byte of bytes) {
+            for (let i = 0; i < count; i++) {
+                const byte = parseInt(rawHex.slice(i * 2, i * 2 + 2), 16);
                 text += byte >= 32 && byte <= 126 ? String.fromCharCode(byte) : '.';
             }
             return text;
         }
-        return new TextDecoder().decode(bytes).replace(/[\x00-\x1f\x7f]/g, '.');
+        // contextIsolation 下的渲染进程没有 Node Buffer。
+        const bytes = new Uint8Array(count);
+        for (let i = 0; i < count; i++) {
+            bytes[i] = parseInt(rawHex.slice(i * 2, i * 2 + 2), 16);
+        }
+        const decoder = utf8Decoder || new TextDecoder();
+        return decoder.decode(bytes).replace(/[\x00-\x1f\x7f]/g, '.');
     } catch {
         return rawHex;
     }
