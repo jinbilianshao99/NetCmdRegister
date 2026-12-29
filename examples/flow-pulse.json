@@ -1,0 +1,304 @@
+{
+  "kind": "netcmd-flow",
+  "version": 1,
+  "name": "周期上报设备",
+  "steps": [
+    {
+      "template": "开关查询",
+      "action": "publish",
+      "delay": 1000,
+      "timeout": 3000,
+      "next": 1,
+      "failure": "fail",
+      "save": [],
+      "fill": [],
+      "counter": {
+        "field": "序号",
+        "order": "be"
+      },
+      "check": null
+    }
+  ],
+  "services": [
+    "开关查询",
+    "开关设置"
+  ],
+  "profiles": [
+    {
+      "version": 2,
+      "name": "开关查询",
+      "request": [
+        {
+          "name": "帧头",
+          "size": 1,
+          "kind": "fixed",
+          "value": "AA"
+        },
+        {
+          "name": "长度",
+          "size": 2,
+          "kind": "length",
+          "order": "be"
+        },
+        {
+          "name": "设备地址",
+          "size": 4,
+          "kind": "data",
+          "value": "00 00 00 01"
+        },
+        {
+          "name": "序号",
+          "kind": "data",
+          "size": 2,
+          "value": "00 01"
+        },
+        {
+          "name": "命令字",
+          "size": 1,
+          "kind": "fixed",
+          "value": "01"
+        },
+        {
+          "name": "校验",
+          "size": 1,
+          "kind": "check",
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "size": 1,
+          "kind": "fixed",
+          "value": "55"
+        }
+      ],
+      "response": [
+        {
+          "name": "帧头",
+          "size": 1,
+          "kind": "fixed",
+          "value": "AA"
+        },
+        {
+          "name": "长度",
+          "size": 2,
+          "kind": "length",
+          "order": "be"
+        },
+        {
+          "name": "设备地址",
+          "size": 4,
+          "kind": "copy",
+          "source": "设备地址"
+        },
+        {
+          "name": "序号",
+          "kind": "copy",
+          "size": 2,
+          "source": "序号"
+        },
+        {
+          "name": "命令字",
+          "size": 1,
+          "kind": "fixed",
+          "value": "81"
+        },
+        {
+          "name": "状态",
+          "size": 1,
+          "kind": "data",
+          "value": "00",
+          "view": {
+            "kind": "enum",
+            "order": "be",
+            "items": [
+              {
+                "code": "0",
+                "label": "关闭"
+              },
+              {
+                "code": "1",
+                "label": "开启"
+              }
+            ]
+          }
+        },
+        {
+          "name": "校验",
+          "size": 1,
+          "kind": "check",
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "size": 1,
+          "kind": "fixed",
+          "value": "55"
+        }
+      ],
+      "state": {
+        "device": "设备地址",
+        "bindings": [
+          {
+            "key": "电源",
+            "source": "",
+            "target": "状态"
+          }
+        ]
+      }
+    },
+    {
+      "version": 2,
+      "name": "开关设置",
+      "request": [
+        {
+          "name": "帧头",
+          "size": 1,
+          "kind": "fixed",
+          "value": "AA"
+        },
+        {
+          "name": "长度",
+          "size": 2,
+          "kind": "length",
+          "order": "be"
+        },
+        {
+          "name": "设备地址",
+          "size": 4,
+          "kind": "data",
+          "value": "00 00 00 01"
+        },
+        {
+          "name": "序号",
+          "kind": "data",
+          "size": 2,
+          "value": "00 01"
+        },
+        {
+          "name": "命令字",
+          "size": 1,
+          "kind": "fixed",
+          "value": "02"
+        },
+        {
+          "name": "开关",
+          "size": 1,
+          "kind": "data",
+          "value": "01",
+          "view": {
+            "kind": "enum",
+            "order": "be",
+            "items": [
+              {
+                "code": "0",
+                "label": "关闭"
+              },
+              {
+                "code": "1",
+                "label": "开启"
+              }
+            ]
+          }
+        },
+        {
+          "name": "校验",
+          "size": 1,
+          "kind": "check",
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "size": 1,
+          "kind": "fixed",
+          "value": "55"
+        }
+      ],
+      "response": [
+        {
+          "name": "帧头",
+          "size": 1,
+          "kind": "fixed",
+          "value": "AA"
+        },
+        {
+          "name": "长度",
+          "size": 2,
+          "kind": "length",
+          "order": "be"
+        },
+        {
+          "name": "设备地址",
+          "size": 4,
+          "kind": "copy",
+          "source": "设备地址"
+        },
+        {
+          "name": "序号",
+          "kind": "copy",
+          "size": 2,
+          "source": "序号"
+        },
+        {
+          "name": "命令字",
+          "size": 1,
+          "kind": "fixed",
+          "value": "82"
+        },
+        {
+          "name": "状态",
+          "size": 1,
+          "kind": "data",
+          "value": "00",
+          "view": {
+            "kind": "enum",
+            "order": "be",
+            "items": [
+              {
+                "code": "0",
+                "label": "关闭"
+              },
+              {
+                "code": "1",
+                "label": "开启"
+              }
+            ]
+          }
+        },
+        {
+          "name": "校验",
+          "size": 1,
+          "kind": "check",
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "size": 1,
+          "kind": "fixed",
+          "value": "55"
+        }
+      ],
+      "state": {
+        "device": "设备地址",
+        "bindings": [
+          {
+            "key": "电源",
+            "source": "开关",
+            "target": "状态"
+          }
+        ]
+      }
+    }
+  ]
+}

@@ -19,8 +19,8 @@ const dgram = require('dgram'); // 用于 UDP 通信的 Node.js 模块
 const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
+const { createFlow, createPair } = require('./udp-flow');
 const { runTrial } = require('./udp-trial');
-const { responder } = require('./protocol');
 const { isValidHexPayload } = require('./utils');
 
 /**
@@ -93,34 +93,75 @@ const createWindow = () => {
         }
     });
 
-    // 规则只在显式启用的监听会话生效。只能回复数据报的实际来源。
+    // 同一监听会话只运行一套设备模拟。主动收发固定对端，应答发回实际来源。
     let simulation = null;
     let nextSession = 0;
-    win.webContents.on('did-start-loading', () => { simulation = null; });
+    function stopSimulation() {
+        simulation?.engine?.stop();
+        simulation = null;
+    }
+    win.webContents.on('did-start-loading', stopSimulation);
+    win.webContents.on('render-process-gone', stopSimulation);
+
+    ipcMain.handle('start-flow', (event, config) => {
+        if (!isTrustedSender(event)) throw new Error('非法调用来源');
+        if (simulation && (!simulation.standalone || config?.pair || config?.flow?.steps?.length !== 0)) throw new Error('请先停止正在运行的模拟');
+        const session = ++nextSession;
+        const notify = info => {
+            if (simulation?.session !== session) return;
+            if (info.service) return win.webContents.send('log-message', info.message, 'error');
+            if (info.result) simulation = null;
+            if (!win.isDestroyed()) win.webContents.send('flow-progress', { ...info, session });
+        };
+        if (config?.pair) {
+            const engine = createPair(config.flow, config.pair, notify);
+            simulation = { engine, session };
+            engine.start();
+            return { session, variables: [] };
+        }
+        const socket = udpServer;
+        if (!socket || socket.address().port !== config?.port) throw new Error('请先启动对应的 UDP 监听');
+        const { peer, peerPort, flow } = config;
+        if (!net.isIPv4(peer) || Number(peer.split('.')[0]) >= 224 || peer.startsWith('0.')) {
+            throw new Error('请指定单个对端 IPv4 地址');
+        }
+        if (peerPort === config.port && peer.startsWith('127.')) throw new Error('回环测试请使用两个不同的端口');
+        const standalone = flow.steps.length === 0;
+        if (standalone && peerPort !== 0) throw new Error('自动应答按请求来源端口返回');
+        const engine = createFlow(flow, {
+            port: peerPort,
+            send: (bytes, port, name, done) => {
+                const data = Buffer.from(bytes);
+                socket.send(data, port, peer, err => {
+                    if (!err && !win.isDestroyed()) win.webContents.send('auto-reply', {
+                        protocol: 'UDP', address: peer + ':' + port, localPort: config.port, time: Date.now(),
+                        name: (standalone ? '自动应答 · ' : '流程 · ') + name, rawHex: data.toString('hex')
+                    });
+                    done(err);
+                });
+            },
+            notify
+        });
+        stopSimulation();
+        simulation = { peer, engine, session, standalone, respond: engine.respond };
+        engine.start();
+        return { session, variables: engine.respond?.variables() || [], hasState: !!engine.respond?.hasState };
+    });
+
     ipcMain.handle('device-state', (event, request) => {
         if (!isTrustedSender(event) || !simulation || request?.session !== simulation.session) {
-            throw new Error('应答会话已改变，请重新打开自动应答面板');
+            throw new Error('应答会话已改变，请重新打开联调验证');
         }
         const { respond } = simulation;
+        if (!respond) throw new Error('当前模拟没有设备状态');
         let change;
         if (request.action === 'reset') respond.reset();
         else if (request.action === 'edit') change = respond.edit(request);
         else if (request.action !== 'snapshot') throw new Error('未知状态操作');
         return { entries: respond.snapshot(), change };
     });
-    ipcMain.handle('configure-reply', (event, config) => {
-        if (!isTrustedSender(event)) {
-            throw new Error('非法调用来源');
-        }
-        if (!config) {
-            simulation = null;
-            return;
-        }
-        if (!udpServer || udpServer.address().port !== config.port) throw new Error('请先启动对应的 UDP 监听');
-        if (!net.isIPv4(config.peer)) throw new Error('请指定允许应答的对端 IPv4 地址');
-        const respond = responder(config.profiles);
-        simulation = { peer: config.peer, respond, session: ++nextSession };
-        return { session: simulation.session, variables: respond.variables() };
+    ipcMain.handle('stop-flow', event => {
+        if (isTrustedSender(event)) stopSimulation();
     });
 
     // 刷新窗口会停用自动应答，仍在运行的监听端口需要重新显示。
@@ -141,21 +182,7 @@ const createWindow = () => {
             const localPort = socket.address().port;
             receive('UDP', msg, address, localPort);
             if (!simulation || !peer.port || socket !== udpServer || peer.address !== simulation.peer || win.isDestroyed()) return;
-            const result = simulation.respond(msg);
-            if (!result) return;
-            if (result.error) {
-                win.webContents.send('log-message', result.error, 'error');
-                return;
-            }
-            const reply = Buffer.from(result.reply);
-            socket.send(reply, peer.port, peer.address, err => {
-                if (win.isDestroyed()) return;
-                if (err) return win.webContents.send('log-message', '自动应答失败：' + err.message, 'error');
-                win.webContents.send('auto-reply', {
-                    protocol: 'UDP', address, localPort, time: Date.now(),
-                    name: '自动应答 · ' + result.name, rawHex: reply.toString('hex')
-                });
-            });
+            simulation.engine.receive(msg, peer.port);
         });
     };
     const tcpClients = new Map();
@@ -174,16 +201,18 @@ const createWindow = () => {
      * * @param {number} port - 要监听的本地端口号
      * @author jinbilianshao
      */
-    const startUDPServer = (port) => {
+    const startUDPServer = (port) => new Promise(resolve => {
         if (udpServer) {
             win.webContents.send('log-message', 'UDP 服务正在运行或切换状态。', 'error');
-            return;
+            return resolve(false);
         }
 
         const socket = dgram.createSocket('udp4');
         udpServer = socket;
 
+        socket.once('close', () => resolve(false));
         socket.on('error', (err) => {
+            resolve(false);
             if (win.isDestroyed() || socket !== udpServer) return;
             if (err.code === 'EADDRINUSE') {
                 win.webContents.send('log-message',
@@ -200,6 +229,7 @@ const createWindow = () => {
         socket.on('listening', () => {
             if (win.isDestroyed() || socket !== udpServer) return;
             const address = socket.address();
+            resolve(true);
             win.webContents.send('log-message', 
                 `UDP服务已启动，监听地址: ${address.address}:${address.port}`, 'info');
             win.webContents.send('server-status', { 
@@ -213,9 +243,10 @@ const createWindow = () => {
         } catch (err) {
             win.webContents.send('log-message', 
                 `绑定端口 ${port} 失败: ${err.message}`, 'error');
+            resolve(false);
             stopUDPServer();
         }
-    };
+    });
 
     /**
      * 停止 UDP 服务端
@@ -227,7 +258,7 @@ const createWindow = () => {
             return;
         }
         
-        simulation = null;
+        stopSimulation();
         const socket = udpServer;
         udpServer = null;
         socket.close(() => {
@@ -242,7 +273,7 @@ const createWindow = () => {
     ipcMain.handle('start-udp-server', (event, port) => {
         if (!isTrustedSender(event)) return;
         if (!Number.isInteger(port) || port < 0 || port > 65535) throw new Error('监听端口无效');
-        startUDPServer(port);
+        return startUDPServer(port);
     });
 
     ipcMain.handle('stop-udp-server', (event) => {
@@ -320,6 +351,10 @@ const createWindow = () => {
         defaultPath: 'protocol.json',
         filters: [{ name: 'JSON', extensions: ['json'] }]
     }));
+    ipcMain.handle('export-flow', (event, data) => saveText(event, data, {
+        title: '导出方案及关联模板', defaultPath: 'netcmd-flow.json',
+        filters: [{ name: 'JSON', extensions: ['json'] }]
+    }));
     ipcMain.handle('export-trial', (event, data) => saveText(event, data, {
         title: '导出 UDP 实测报告',
         defaultPath: `udp-trial-${Date.now()}.json`,
@@ -337,7 +372,7 @@ const createWindow = () => {
     ipcMain.handle('import-commands', async (event, profile = false) => {
         if (!isTrustedSender(event)) return { success: false, error: '非法调用来源' };
         const { canceled, filePaths } = await dialog.showOpenDialog({
-            title: profile ? '导入协议模板' : '导入命令配置',
+            title: profile === 'flow' ? '导入方案' : profile ? '导入协议模板' : '导入命令配置',
             filters: [{ name: '配置', extensions: profile ? ['json'] : ['json', 'cfg'] }],
             properties: ['openFile']
         });
@@ -356,11 +391,12 @@ const createWindow = () => {
 
     win.once('closed', () => {
         stopTrial();
+        stopSimulation();
         for (const socket of tcpClients.values()) socket.destroy();
         if (udpServer) udpServer.close();
         udpClient.close();
-        for (const channel of ['run-trial', 'stop-trial', 'export-trial', 'start-udp-server', 'stop-udp-server', 'send-udp-command',
-            'send-tcp-command', 'export-commands', 'export-log', 'import-commands', 'configure-reply', 'device-state', 'export-profile']) {
+        for (const channel of ['start-flow', 'export-flow', 'run-trial', 'stop-trial', 'export-trial', 'start-udp-server', 'stop-udp-server', 'send-udp-command',
+            'send-tcp-command', 'export-commands', 'export-log', 'import-commands', 'stop-flow', 'device-state', 'export-profile']) {
             ipcMain.removeHandler(channel);
         }
     });

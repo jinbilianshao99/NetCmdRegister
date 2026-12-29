@@ -1,0 +1,314 @@
+// 一组模板、一个运行入口。简单请求走批量验证，只有需要跨帧状态时才展开步骤。
+window.createFlowPanel = ({ api, action, status, log, port, chosen, library, install, example, devices, trial, isDirty }) => {
+    const $ = id => document.getElementById(id);
+    const F = window.FlowModel;
+    const P = window.Protocol;
+    const advanced = $('advanced');
+    const local = $('flow-local');
+    const partner = $('flow-partner');
+    const trace = $('flow-trace');
+    const scenario = $('scenario');
+    const editor = window.createFlowSteps({ library, changed, status });
+    let mode = 'offline';
+    let steps = [];
+    let modified = false;
+    let other;
+    let active;
+    let pending = false;
+    let early = [];
+    function changed() {
+        modified = true;
+        $('flow-display').hidden = true;
+        status('步骤已修改，可导出方案留存');
+    }
+    function show(id, visible) { $(id).hidden = !visible; }
+    function layout() {
+        const custom = advanced.checked;
+        const offline = mode === 'offline';
+        const listen = mode === 'reply';
+        const batch = !custom && !listen;
+        const fixed = !offline && !batch;
+        const busy = active && !active.standalone;
+        for (const key of ['offline', 'trial', 'reply']) $(key + '-mode').setAttribute('aria-pressed', String(mode === key));
+        $('trial-mode').textContent = custom ? 'UDP 收发' : '下发命令';
+        show('reply-mode', !custom);
+        show('flow-design', !busy);
+        show('trial-target', !busy);
+        show('sequence-panel', batch);
+        $('trial-target').classList.toggle('local-only', batch && offline);
+        show('flow-steps', custom);
+        show('partner-label', custom && offline);
+        show('bind-local', fixed);
+        show('peer-ip', !offline);
+        show('peer-port', !offline && !listen);
+        show('trial-main', mode === 'trial');
+        for (const id of ['trial-local', 'timeout-label', 'interval-label', 'halt-label']) show(id, batch && !offline);
+        show('running-bar', !!active);
+        show('live-state', !$('flow-panel').hidden && !!active?.hasState);
+        local.disabled = !!port();
+        if (port() || !local.value) local.value = port() || $('local-port').value;
+        $('execute').textContent = offline ? '开始验证' : listen ? (active ? '重启模拟' : '启动模拟') : custom ? '启动收发' : '确认下发';
+        $('task-hint').textContent = offline ? (custom ? '仅在内存中交换报文。最多 15 秒或 200 帧。' : '按模板生成响应并核对结果，不会发送网络数据。')
+            : listen ? '用勾选的模板自动应答，回包发往请求来源端口。关闭模拟台后继续运行。'
+            : custom ? '从本地监听端口收发。先接收时，对端端口填 0 可识别首个匹配来源。关闭模拟台后继续运行。'
+            : '使用临时 UDP 端口，按顺序发送并等待响应。关闭模拟台会停止后续下发。';
+    }
+    function switchMode(next) {
+        mode = next;
+        layout();
+        $('trial-panel').hidden = $('flow-display').hidden = true;
+        if (mode === 'reply' && active?.hasState) return devices.refresh();
+    }
+    for (const key of ['offline','trial','reply']) action(key + '-mode', () => switchMode(key));
+
+    function templates() {
+        const items = chosen();
+        if (!items.length || items.length > 32) throw new Error('请勾选 1 至 32 个模板');
+        return items;
+    }
+    function requests() {
+        if (scenario.value.trim()) return scenario.value;
+        const profiles = templates();
+        if (profiles.length !== 1) throw new Error('请填写请求或点击「填入勾选的请求」核对发送顺序');
+        return P.generateRequests(profiles[0], 1)[0];
+    }
+    action('use-selection', () => {
+        const text = templates().map(p => P.generateRequests(p, 1)[0]).join('\n');
+        if (scenario.value.trim() && !confirm('用勾选的模板初值替换当前请求序列？')) return;
+        scenario.value = text;
+        scenario.oninput();
+    });
+    function basic() {
+        advanced.checked = false;
+        switchMode('offline');
+    }
+    function edit(items, name, services = false) {
+        steps = items;
+        advanced.checked = true;
+        $('flow-name').textContent = name;
+        $('background').checked = services;
+        editor.show(steps);
+        modified = false;
+    }
+    advanced.onchange = () => {
+        try {
+            if (advanced.checked) {
+                const rebuild = mode !== 'reply' && (scenario.value.trim() || chosen().length === 1);
+                if (rebuild && (!steps.length || confirm('用当前请求重新生成步骤？取消将继续上次的步骤。'))) {
+                    const items = F.fromBatch(templates(), requests(), {
+                        timeout: $('trial-timeout').valueAsNumber, interval: $('trial-interval').valueAsNumber, halt: $('trial-halt').checked
+                    });
+                    edit(items, '从请求序列生成');
+                } else if (!steps.length) {
+                    const profile = chosen()[0] || library()[0];
+                    const first = profile ? [F.step(profile.name, mode === 'reply' ? 'answer' : 'ask')] : [];
+                    if (first.length && mode === 'reply') first[0].timeout = 0;
+                    edit(first, '自定义');
+                } else editor.show(steps);
+            }
+            switchMode(mode === 'reply' ? 'trial' : mode);
+        } catch (err) {
+            advanced.checked = false;
+            layout();
+            status(err.message, true);
+        }
+    };
+    $('background').onchange = changed;
+    action('flow-add', () => {
+        if (steps.length >= 200) throw new Error('最多 200 步');
+        const profile = chosen()[0] || library()[0];
+        if (!profile) throw new Error('请先保存协议模板或载入示例');
+        steps.push(F.step(profile.name));
+        editor.show(steps, true);
+        changed();
+        $('flow-rows').lastElementChild.scrollIntoView({ block: 'nearest' });
+    });
+
+    function bundle() {
+        const standalone = !advanced.checked;
+        const services = standalone || $('background').checked ? templates().map(p => p.name) : [];
+        const items = standalone ? [] : steps;
+        if (!standalone && !items.length) throw new Error('请添加步骤，或取消勾选「自定义步骤」');
+        const used = new Set([...services, ...items.map(s => s.template)]);
+        const profiles = library().filter(p => used.has(p.name));
+        const name = standalone ? profiles[0]?.name : $('flow-name').textContent;
+        const flow = { ...F.create(name), services, steps: items, profiles };
+        if (standalone && mode !== 'reply') flow.batch = requests();
+        F.compile(flow);
+        return flow;
+    }
+    function load(flow, peer = 'auto') {
+        F.compile(flow);
+        if (flow.steps.length && modified && !confirm('放弃当前未导出的步骤修改？')) return false;
+        const names = flow.services.length ? flow.services : flow.profiles.map(p => p.name);
+        const aliases = install(flow.profiles, names, flow.batch);
+        if (flow.steps.length) {
+            for (const s of flow.steps) s.template = aliases.get(s.template);
+            edit(flow.steps, flow.name, !!flow.services.length);
+            partner.value = peer;
+            switchMode('offline');
+        } else {
+            advanced.checked = false;
+            switchMode(flow.batch ? 'offline' : 'reply');
+        }
+        status('已载入方案，关联模板已加入协议库，未启动网络。');
+        return true;
+    }
+    $('flow-example').onchange = () => {
+        const type = $('flow-example').value;
+        $('flow-example').value = '';
+        try {
+            if (['power','station'].includes(type)) {
+                example(type);
+                basic();
+                status('示例已载入，点「开始验证」可检查四条请求。');
+            } else if (type) {
+                const loaded = load(F.examples(type), type === 'server' ? 'client' : type === 'client' ? 'server' : 'auto');
+                if (loaded && type === 'pulse') switchMode('trial');
+            }
+        } catch (err) { status(err.message, true); }
+    };
+    async function read() {
+        const file = await api.importFlow();
+        if (!file.success) throw new Error(file.error || '已取消导入');
+        return JSON.parse(file.data);
+    }
+    action('flow-import', async () => load(await read()));
+    action('flow-export', async () => {
+        const flow = bundle();
+        const result = await api.exportFlow(JSON.stringify(flow, null, 2));
+        if (result.success) { modified = false; status('已导出方案及关联模板，未包含网络端点'); }
+        else if (!result.canceled) throw new Error(result.error);
+    });
+    partner.onchange = async () => {
+        if (partner.value !== 'file') return;
+        try {
+            const file = await read();
+            F.compile(file);
+            if (file.batch) throw new Error('请先把对端请求序列转为自定义步骤后再导出');
+            other = file;
+            partner.querySelector('[value="imported"]')?.remove();
+            partner.add(new window.Option('文件 · ' + other.name, 'imported'));
+            partner.value = 'imported';
+        } catch (err) { partner.value = 'auto'; status(err.message, true); }
+    };
+    function counterpart(flow) {
+        if (partner.value === 'imported') return other;
+        if (partner.value === 'file') throw new Error('请等待导入完成');
+        if (partner.value !== 'auto') return F.examples(partner.value);
+        if (!flow.steps.some(s => F.active(s.action))) throw new Error('本端等待接收，请载入会主动发送的对端方案');
+        return { ...F.create('自动应答'), profiles: flow.profiles, services: flow.profiles.map(p => p.name) };
+    }
+
+    function activated(config, text = '') {
+        active = config;
+        devices.open(config);
+        $('quick-stop').hidden = !config;
+        $('quick-stop').textContent = '停止模拟 · ' + text;
+        $('active-rules').textContent = text;
+        $('disarm').textContent = config?.offline ? '停止验证' : '停止模拟';
+        layout();
+    }
+    let scrollQueued = false;
+    function progress(info) {
+        if (pending) { early.push(info); return; }
+        if (info.session !== active?.session) return;
+        const label = (info.number ? '第 ' + info.number + ' 步 · ' : '') + info.message;
+        if (info.result || (info.number && !/^(收|发) · /.test(info.message))) {
+            $('flow-status').textContent = label;
+            $('flow-status').className = info.result;
+        }
+        $('flow-counts').textContent = (info.offline ? '本端 · ' : '') + '匹配 ' + info.received + ' · 发送 ' + info.sent;
+        const line = document.createElement('div');
+        line.className = info.result || (info.number ? '' : 'wire');
+        line.textContent = new Date(info.time).toLocaleTimeString('zh-CN') + '.' + String(info.time % 1000).padStart(3, '0') + '  ' + label;
+        trace.append(line);
+        if (trace.childElementCount > 100) trace.firstChild.remove();
+        if (info.result) {
+            activated(null);
+            log(label, info.result === 'failed' ? 'error' : 'info');
+            status(label, info.result === 'failed');
+        }
+        if (!scrollQueued && $('studio').open) {
+            scrollQueued = true;
+            window.requestAnimationFrame(() => {
+                scrollQueued = false;
+                trace.scrollTop = trace.scrollHeight;
+            });
+        }
+    }
+    api?.onFlowProgress(progress);
+    async function start() {
+        const standalone = !advanced.checked;
+        const offline = mode === 'offline';
+        if (active && !(standalone && active.standalone)) throw new Error('请先停止当前模拟');
+        const flow = bundle();
+        const pair = offline ? counterpart(flow) : null;
+        const peer = $('trial-ip').value.trim();
+        const peerPort = standalone ? 0 : $('trial-port').valueAsNumber;
+        const localPort = port() || local.valueAsNumber;
+        if (pair) F.compile(pair);
+        else {
+            const passive = standalone || !F.active(steps[0].action);
+            if (!Number.isInteger(peerPort) || peerPort > 65535 || peerPort < (passive ? 0 : 1)) throw new Error('请填写有效对端端口，只有被动接收可填 0');
+            if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error('请填写本地端口 1 至 65535');
+            P.validatePeer(peer);
+            if (standalone && active?.hasState && !confirm('重启模拟会清空当前设备状态，继续吗？')) return;
+            if (!standalone) {
+                const loop = steps.some((s, i) => s.next <= i + 1 || s.failure <= i + 1);
+                if (!confirm(`将从本地 UDP ${localPort} 与 ${peer}:${peerPort || '首个匹配端口'} 实际收发。\n共 ${steps.length} 步，后台应答 ${flow.services.length} 条。${loop ? '包含循环。' : ''}\n关闭模拟台后继续运行，可从主界面停止。确认启动？`)) return;
+            }
+            if (!port() && !await api.startUDPServer(localPort)) throw new Error('启动监听失败，请检查端口占用');
+        }
+        const config = await api.startFlow(pair ? { flow, pair } : { flow, port: localPort, peer, peerPort });
+        const endpoint = offline ? '本地验证 · ' + pair.name : 'UDP ' + localPort + ' ↔ ' + peer + (standalone ? ' · ' + flow.services.join('、') : ':' + (peerPort || '自动'));
+        trace.replaceChildren();
+        $('flow-display').hidden = standalone;
+        $('trial-panel').hidden = true;
+        $('flow-panel').closest('.studio-main').scrollTop = 0;
+        activated({ ...config, standalone, offline }, endpoint);
+        status('运行中 · ' + endpoint);
+        log('启动 · ' + endpoint);
+    }
+    action('execute', async () => {
+        if (pending || !$('studio').open) return;
+        if (mode !== 'offline' && isDirty() && !confirm('协议编辑中有未保存的修改。本次使用已保存的模板，继续吗？')) return;
+        if (!advanced.checked && mode !== 'reply') {
+            return mode === 'offline' ? trial.offline(requests()) : trial.run(requests());
+        }
+        pending = true;
+        $('flow-design').inert = $('execute').disabled = true;
+        early = [];
+        try { await start(); }
+        finally {
+            pending = false;
+            $('flow-design').inert = $('execute').disabled = false;
+            early.forEach(progress);
+            early = [];
+        }
+    });
+    function clear() {
+        if (!active) return;
+        activated(null);
+        $('flow-status').textContent = '已停止';
+        $('flow-status').className = '';
+    }
+    async function stop() {
+        await api.stopFlow();
+        clear();
+        log('模拟已停止');
+        status('模拟已停止');
+    }
+    action('disarm', stop);
+    action('quick-stop', stop);
+    api?.onServerStatus(state => {
+        if (!state.running) clear();
+        layout();
+    });
+    return { basic, running: () => !!active, open() {
+        trial.open();
+        layout();
+        if (advanced.checked && !active) editor.show(steps);
+        if (active?.hasState) return devices.refresh();
+    } };
+};

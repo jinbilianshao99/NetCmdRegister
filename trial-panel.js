@@ -79,7 +79,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
     });
 
     const labels = {
-        passed: '通过', matched: '字段通过', validated: '验帧', mismatch: '不符', invalid: '无效帧',
+        unchecked: '未断言', passed: '通过', matched: '字段通过', validated: '验帧', mismatch: '不符', invalid: '无效帧',
         timeout: '超时', cancelled: '中止', error: '错误'
     };
     function resultNode(row) {
@@ -88,12 +88,12 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         if (row.error || row.ignored) el.classList.add('anomaly');
         const badge = document.createElement('strong');
         badge.textContent = labels[row.status];
-        badge.className = row.error ? 'failed' : row.status === 'validated' ? 'validated' : 'passed';
+        badge.className = row.error ? 'failed' : ['unchecked', 'validated'].includes(row.status) ? row.status : 'passed';
         const title = document.createElement('span');
-        title.textContent = row.index + ' · ' + row.name + '\n' + row.elapsedMs + ' ms';
+        title.textContent = row.index + ' · ' + row.name + (row.elapsedMs === undefined ? '' : '\n' + row.elapsedMs + ' ms');
         const body = document.createElement('code');
         body.textContent = [
-            row.error, row.summary, '发 ' + row.request, row.actual && '收 ' + row.actual,
+            row.error, row.summary, '请求 ' + row.request, row.actual && '响应 ' + row.actual,
             row.expectedFields && '核对 ' + JSON.stringify(row.expectedFields),
             row.status === 'mismatch' && row.expected && '预期 ' + row.expected,
             row.ignored && `忽略 ${row.ignored} 帧 · 首帧 ${row.firstRejected.error}`,
@@ -129,8 +129,8 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         state.className = failed || cancelled || data.error ? 'issue' : 'success';
         $('trial-filter').hidden = !rows.some(r => r.error || r.ignored);
         $('trial-summary').textContent = counts.join('  ·  ');
-        // 以最终报告为准，包含停止时尚在等待的那一步。
-        results.replaceChildren(...rows.map(resultNode));
+        // 增量结果已渲染，只补齐尚未到达的进度事件。
+        if (results.childElementCount < rows.length) results.append(...rows.slice(results.childElementCount).map(resultNode));
         const firstIssue = results.querySelector('.anomaly');
         if (firstIssue && $('studio').open) firstIssue.scrollIntoView({ block: 'nearest' });
         log(state.textContent + ' · ' + counts.join(' · '), failed || data.error ? 'error' : 'info');
@@ -143,13 +143,10 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
 
     function setRunning(value) {
         running = value;
-        const locked = [
-            '#studio header button:not(#studio-close)', '#rule-list input', '#station-example', '#power-example',
-            '#generate-toggle', '#save-scenario', '#trial-target input', '#trial-target button', '#scenario'
-        ];
-        for (const el of document.querySelectorAll(locked.join(','))) el.disabled = value;
-        $('generate-panel').inert = value;
-        $('trial-run').hidden = value;
+        $('flow-design').inert = value;
+        $('scenario').disabled = value;
+        for (const el of document.querySelectorAll('#studio header button:not(#studio-close), #trial-target input, #trial-target button:not(#trial-stop)')) el.disabled = value;
+        $('execute').hidden = value;
         $('trial-stop').hidden = !value;
         $('trial-export').disabled = value || !report;
     }
@@ -168,14 +165,40 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
     }
     action('trial-main', useMain);
     action('trial-local', () => {
-        if (!port()) throw new Error('请先在主界面启动 UDP 监听，并启用 UDP 自动应答');
+        if (!port()) throw new Error('请先在「模拟设备」启动应答');
         setTarget('127.0.0.1', port());
         status('已填入本机端口，请确认已启用匹配的应答规则。实测可能改写模拟设备状态。');
     });
-    action('trial-run', async () => {
-        if (running || !$('studio').open || $('trial-panel').hidden) return;
+    function prepare() {
+        $('flow-display').hidden = true;
+        $('trial-panel').hidden = false;
+        $('trial-errors').checked = false;
+        results.classList.remove('errors-only');
+        results.replaceChildren();
+    }
+    function offline(text) {
+        const rows = P.runScenario(chosen(), text);
+        const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
+        const data = rows.map((r, i) => ({
+            ...r, index: i + 1, name: r.name || '请求', request: lines[i].split('=>')[0].trim(),
+            expectedFields: r.criteria, status: r.error ? 'mismatch' : r.criteria ? 'matched' : r.checked ? 'passed' : 'unchecked'
+        }));
+        const failed = rows.filter(r => r.error).length;
+        const passed = rows.filter(r => !r.error && r.checked).length;
+        prepare();
+        report = { protocol: 'offline', version: api?.version, startedAt: Date.now(), text, results: data };
+        state.textContent = '本地验证 · 未发送网络数据';
+        state.className = failed ? 'issue' : 'success';
+        $('trial-export').disabled = false;
+        $('trial-filter').hidden = !failed;
+        $('trial-summary').textContent = passed + ' 通过 · ' + failed + ' 失败 · ' + (rows.length - passed - failed) + ' 未断言';
+        results.append(...data.map(resultNode));
+        status('本地验证已完成，未影响正在运行的模拟设备');
+    }
+    async function run(text) {
+        if (running || !$('studio').open) return;
         const config = {
-            profiles: chosen(), text: scenario.value, ip: $('trial-ip').value.trim(), port: Number($('trial-port').value),
+            profiles: chosen(), text, ip: $('trial-ip').value.trim(), port: Number($('trial-port').value),
             timeout: Number($('trial-timeout').value), interval: $('trial-interval').valueAsNumber,
             stopOnFailure: $('trial-halt').checked
         };
@@ -189,14 +212,12 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         const unlinked = plan.some(step => !step.response.fields.some(f => f.kind === 'copy'));
         const hint = unlinked ? '\n部分响应未回填请求字段，请注意同类迟到包。' : '';
         if (!confirm(`向 ${dest} 发送 ${total} 条 UDP 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
+        prepare();
         setRunning(true);
         status('正在实测，关闭模拟台会停止后续请求。');
         $('trial-filter').hidden = true;
-        $('trial-errors').checked = false;
-        results.classList.remove('errors-only');
         state.className = '';
         state.textContent = '正在连接 ' + dest;
-        results.replaceChildren();
         $('trial-summary').textContent = '';
         report = null;
         try {
@@ -209,7 +230,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         } finally {
             setRunning(false);
         }
-    });
+    }
     async function stop() {
         if (running) await api.stopTrial();
     }
@@ -220,8 +241,8 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         const result = await api.exportTrial(JSON.stringify(report, null, 2));
         if (result.canceled) return;
         if (!result.success) throw new Error(result.error);
-        status('已导出 UDP 实测报告');
+        status(report.protocol === 'offline' ? '已导出本地验证报告' : '已导出 UDP 实测报告');
     });
     refreshGenerator();
-    return { open, refreshGenerator };
+    return { open, refreshGenerator, offline, run };
 };

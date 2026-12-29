@@ -106,6 +106,11 @@ async function testWindow(win) {
     await once(peer, 'listening');
     await evaluate(`
         window.clickId = id => document.getElementById(id).click();
+        window.example = value => {
+            const selector = document.getElementById('flow-example');
+            selector.value = value;
+            selector.dispatchEvent(new Event('change'));
+        };
         window.textOf = id => document.getElementById(id).textContent;
         protocolSelect.value = 'udp';
         destPortInput.value = '${peer.address().port}';
@@ -131,18 +136,23 @@ async function testWindow(win) {
     await evaluate("clickId('save-profile'); clickId('export-profile')");
     await until("textOf('studio-status').includes('已导出')");
     assert.equal(JSON.parse(fs.readFileSync(filePath)).response[4].value, '02');
+    await evaluate('toggleUdpBtn.click()');
+    await until('!isServerRunning');
     await evaluate(`
         clickId('open-decode');
+        clickId('use-profile');
+        document.getElementById('flow-local').value = '${port}';
         clickId('reply-mode');
-        document.getElementById('reply-peer').value = '127.0.0.2';
-        clickId('arm');
+        document.getElementById('trial-ip').value = '127.0.0.2';
+        clickId('execute');
     `);
     await until("textOf('active-rules').includes('127.0.0.2')");
+    assert.equal(await evaluate("isServerRunning"), true);
     const query = Buffer.from('aa000a12345678010155', 'hex');
     peer.send(query, port, host);
     await delay(100);
     assert.equal(packets.length, 0);
-    await evaluate("document.getElementById('reply-peer').value = '127.0.0.1'; clickId('arm')");
+    await evaluate("document.getElementById('trial-ip').value = '127.0.0.1'; clickId('execute')");
     await until("textOf('active-rules').includes('127.0.0.1')");
     await evaluate("clickId('studio-close')");
     peer.send(Buffer.from('aa000a12345678010055', 'hex'), port, host);
@@ -160,9 +170,13 @@ async function testWindow(win) {
     assert.equal(packets.length, 1);
     // 同一地址设置后再查询，另一地址保持初值。离线批测与在线状态隔离。
     assert.equal(await evaluate("textOf('app-version')"), 'v' + require('./package.json').version);
-    await evaluate("clickId('studio-open'); clickId('offline-mode'); clickId('power-example'); clickId('run-scenario')");
-    assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
-    await evaluate("clickId('save-scenario'); clickId('reply-mode'); clickId('arm')");
+    await evaluate("clickId('studio-open'); clickId('offline-mode'); example('power'); clickId('execute')");
+    assert.equal(await evaluate("textOf('trial-summary')"), '4 通过 · 0 失败 · 0 未断言');
+    await evaluate("clickId('save-scenario'); clickId('advanced')");
+    assert.equal(await evaluate("document.querySelectorAll('#flow-rows .flow-row').length"), 4);
+    await evaluate("clickId('execute')");
+    await until("textOf('flow-status').includes('验证完成') && textOf('flow-status').includes('8 帧')");
+    await evaluate("clickId('advanced'); clickId('reply-mode'); clickId('execute')");
     await until("textOf('active-rules').includes('电源查询')");
     const exchange = async (hex, expected) => {
         const rx = once(peer, 'message');
@@ -186,8 +200,8 @@ async function testWindow(win) {
     await exchange('aa000a00000001010155', 'aa000b0000000181018055');
     await evaluate("clickId('refresh-state')");
     await until("textOf('state-values').includes('00 00 00 01  ·  电源 = 01')");
-    await evaluate("clickId('offline-mode'); clickId('run-scenario')");
-    assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
+    await evaluate("clickId('offline-mode'); clickId('execute')");
+    assert.equal(await evaluate("textOf('trial-summary')"), '4 通过 · 0 失败 · 0 未断言');
     await exchange('aa000a00000001010155', 'aa000b0000000181018055');
     await exchange('aa000a00000002010155', 'aa000b0000000281008155');
     await evaluate("clickId('reply-mode')");
@@ -211,10 +225,15 @@ async function testWindow(win) {
     await evaluate("clickId('reply-mode'); clickId('disarm')");
     await until("document.getElementById('quick-stop').hidden");
     // 站控示例。先离线核对响应，再使用同一套规则在线修改工程量、枚举和状态位。
-    await evaluate("clickId('offline-mode'); clickId('station-example'); clickId('run-scenario')");
-    assert.equal(await evaluate("textOf('case-summary')"), '4 通过 · 0 失败 · 0 未断言');
-    assert.match(await evaluate("textOf('case-results')"), /温度 -5.5 ℃.*电压 24.5 V.*工作模式 远程/);
-    await evaluate("clickId('reply-mode'); clickId('arm')");
+    await evaluate("clickId('offline-mode'); example('station'); clickId('execute')");
+    assert.equal(await evaluate("textOf('trial-summary')"), '4 通过 · 0 失败 · 0 未断言');
+    assert.match(await evaluate("textOf('trial-results')"), /温度 -5.5 ℃.*电压 24.5 V.*工作模式 远程/);
+    await evaluate(`
+        clickId('advanced');
+        document.querySelectorAll('#flow-rows .flow-row')[1].querySelector('button').click();
+    `);
+    assert.equal(await evaluate(`document.querySelector('#flow-rows [aria-label="工作模式 枚举"]').value`), '2');
+    await evaluate("clickId('advanced'); clickId('reply-mode'); clickId('execute')");
     await until("textOf('active-rules').includes('站控 · 遥测查询')");
     // 实际 UDP 收发。先验证取消确认不发包，再用在线应答会话跑同一组站控用例。
     const savedProfile = fs.readFileSync(filePath);
@@ -223,14 +242,14 @@ async function testWindow(win) {
         window.confirm = () => false;
         clickId('trial-mode');
         setInput('trial-interval', '20');
-        clickId('trial-run');
+        clickId('execute');
     `);
     await delay(100);
     assert.equal(packets.length, beforeCancel);
     await evaluate(`
         window.confirm = () => true;
         clickId('trial-local');
-        clickId('trial-run');
+        clickId('execute');
     `);
     await until("textOf('trial-summary').includes('4 通过')");
     assert.match(await evaluate("textOf('trial-results')"), /工作模式 远程/);
@@ -253,7 +272,7 @@ async function testWindow(win) {
         clickId('generate-append');
     `);
     assert.match(await evaluate("document.getElementById('scenario').value"), /00 03 10 24 C0 0D 0A$/);
-    await evaluate("clickId('trial-run')");
+    await evaluate("clickId('execute')");
     await until("textOf('trial-summary').includes('3 验帧')");
     assert.equal(await evaluate("document.querySelectorAll('#trial-results .validated').length"), 3);
     // 同一条遥测分别按远程、本地模式断言，筛选器应只保留不符的第二条。
@@ -269,7 +288,7 @@ async function testWindow(win) {
         modeSelector.value = '1';
         modeSelector.dispatchEvent(new Event('change'));
         clickId('generate-append');
-        clickId('trial-run');
+        clickId('execute');
     `);
     await until("textOf('trial-summary').includes('1 字段通过') && textOf('trial-summary').includes('1 失败')");
     assert.match(await evaluate("textOf('trial-results')"), /预期 本地.*实际 远程/);
@@ -279,16 +298,16 @@ async function testWindow(win) {
     await evaluate("clickId('trial-errors'); clickId('generate-toggle')");
     await evaluate(`
         setInput('trial-port', '${peer.address().port}');
-        clickId('trial-run');
+        clickId('execute');
     `);
     await until("textOf('trial-state').includes('等待响应')");
     await evaluate("clickId('trial-stop')");
     await until("textOf('trial-summary').includes('1 未执行')");
     assert.equal(await evaluate("document.getElementById('scenario').disabled"), false);
-    await evaluate("clickId('trial-run')");
+    await evaluate("clickId('execute')");
     await until("textOf('trial-state').includes('等待响应')");
     await evaluate("clickId('studio-close')");
-    await until("textOf('trial-state').includes('已停止') && !document.getElementById('trial-run').hidden");
+    await until("textOf('trial-state').includes('已停止') && !document.getElementById('execute').hidden");
     await evaluate("clickId('studio-open')");
     await delay(100);
     assert.equal(packets.length, beforeCancel + 2);
@@ -331,6 +350,7 @@ async function testWindow(win) {
     await evaluate("clickId('disarm')");
     await until("document.getElementById('quick-stop').hidden");
     await evaluate(`
+        clickId('edit-mode');
         setInput('profile-list', '站控 · 遥测查询', 'change');
         clickId('show-response');
         editValue('#field-rows [aria-label="温度 工程量"]', '25.6');
@@ -371,6 +391,61 @@ async function testWindow(win) {
     assert.match(await evaluate("textOf('frame-hex')"), /^AA 00 0C 00 00 00 01 81 02 .. .. 55$/);
     await evaluate("clickId('register-frame')");
     assert.equal(await evaluate('commandPayloadTextarea.value'), await evaluate("textOf('frame-hex')"));
+    // 先在内存中配对，再用独立 UDP 对端分别扮演交互双方。
+    await evaluate("clickId('studio-open'); clickId('flow-mode'); example('client'); clickId('flow-export')");
+    await until("textOf('studio-status').includes('已导出方案')");
+    const flow = JSON.parse(fs.readFileSync(filePath));
+    assert.equal(flow.profiles.length, 2);
+    assert.equal(flow.peer, undefined);
+    const beforePair = packets.length;
+    await evaluate("clickId('execute')");
+    await until("document.getElementById('flow-status').className === 'completed'");
+    assert.match(await evaluate("textOf('flow-trace')"), /A5 09 01 11 12 34 2A 1C 5A/);
+    assert.match(await evaluate("textOf('flow-status')"), /验证完成.*4 帧/);
+    assert.equal(beforePair, packets.length);
+    await evaluate("document.querySelector('#flow-rows .flow-row button').click()");
+    assert.match(await evaluate("textOf('flow-rows')"), /接收后保存/);
+    await evaluate(`document.querySelectorAll('#flow-rows .flow-row')[1].querySelector('button').click();
+        editValue('#flow-rows [aria-label="预期 HEX"]', '01'); clickId('execute')`);
+    await until("document.getElementById('flow-status').className === 'failed'");
+    assert.match(await evaluate("textOf('flow-status')"), /第 2 步.*预期 01，实际 00/);
+    assert.equal(beforePair, packets.length);
+    await evaluate("setInput('flow-example', 'server', 'change'); clickId('trial-mode'); setInput('trial-port','0'); clickId('execute')");
+    await until("!document.getElementById('running-bar').hidden");
+    await exchange('a5060110115a', 'a50801901234b75a');
+    await exchange('a509011112342a1c5a', 'a5090191123400b65a');
+    await until("document.getElementById('running-bar').hidden && textOf('flow-status').includes('流程完成')");
+    await evaluate("clickId('flow-import')");
+    await until("textOf('flow-name') === '数据发起方'");
+    const firstFlow = once(peer, 'message');
+    await evaluate(`clickId('trial-mode'); setInput('trial-port','${peer.address().port}'); clickId('execute')`);
+    const [apply, sender] = await firstFlow;
+    assert.equal(sender.port, port);
+    assert.equal(apply.toString('hex'), 'a5060110115a');
+    const secondFlow = once(peer, 'message');
+    peer.send(Buffer.from('a50801905678bf5a', 'hex'), port, host);
+    const [submit] = await secondFlow;
+    assert.equal(submit.toString('hex'), 'a509011156782a145a');
+    peer.send(Buffer.from('a5090191567800be5a', 'hex'), port, host);
+    await until("document.getElementById('running-bar').hidden && textOf('flow-status').includes('流程完成')");
+    await evaluate(`
+        setInput('flow-example','pulse','change');
+        editValue('#flow-rows [aria-label="发送前等待"]', '500');
+        clickId('execute');
+    `);
+    await until("!document.getElementById('live-state').hidden");
+    const [initialPulse] = await once(peer, 'message');
+    assert.equal(initialPulse.toString('hex'), 'aa000d00000001000181008055');
+    const nextPulse = once(peer, 'message');
+    await evaluate("editValue('#live-typed select', '1', 'change'); clickId('apply-state')");
+    await until("textOf('state-values').includes('电源 = 01')");
+    const [changedPulse] = await nextPulse;
+    assert.equal(changedPulse.toString('hex'), 'aa000d00000001000281018255');
+    await evaluate("clickId('studio-close'); clickId('quick-stop')");
+    await until("document.getElementById('quick-stop').hidden");
+    const afterStop = packets.length;
+    await delay(600);
+    assert.equal(packets.length, afterStop);
     peer.close();
     await evaluate('toggleUdpBtn.click()');
     await until('!isServerRunning');
@@ -386,7 +461,7 @@ const fail = err => {
 setTimeout(() => fail('Electron 测试超时'), 35000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
-        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态、站控工程量、枚举、状态位、离线联调、UDP 实测及报告导出通过');
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态、站控工程量、枚举、状态位、离线联调、UDP 实测、报告导出、流程双向交互、离线对练与动态推送通过');
         app.exit(0);
     }).catch(fail));
 });

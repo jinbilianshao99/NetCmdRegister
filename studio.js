@@ -12,8 +12,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     let side = 'request';
     let saved = [];
     let dirty = false;
-    let active = '';
-    let activeHasState = false;
+
     const selected = new Set();
 
     const status = (text = '', error = false) => {
@@ -295,7 +294,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         e.target.value = '';
     };
     action('sample', () => load(P.example(), true));
-    action('save-profile', () => {
+    function saveProfile() {
         P.compile(draft);
         const index = saved.findIndex(p => p.name === draft.name);
         if (index >= 0 && !confirm('覆盖已保存的模板「' + draft.name + '」？')) return;
@@ -304,15 +303,17 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         selected.add(draft.name);
         persist(next);
         dirty = false;
-        status('已保存 ' + draft.name + (active ? '，重新启用应答后生效' : ''));
-    });
+        status('已保存 ' + draft.name + (flow.running() ? '，重启模拟后生效' : ''));
+        return true;
+    }
+    action('save-profile', saveProfile);
     action('delete-profile', () => {
         if (!saved.some(p => p.name === draft.name)) throw new Error('当前名称尚未保存');
         if (!confirm('删除本地模板「' + draft.name + '」？当前草稿保留。')) return;
         selected.delete(draft.name);
         persist(saved.filter(p => p.name !== draft.name));
         dirty = true;
-        status('已删除本地模板，草稿保留' + (active ? '。已启用的规则仍在运行' : ''));
+        status('已删除本地模板，草稿保留' + (flow.running() ? '。已启用的规则仍在运行' : ''));
     });
     action('export-profile', async () => {
         P.compile(draft);
@@ -380,20 +381,6 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         status('校验通过' + (side === 'response' ? '，取请求值字段按当前请求核对' : '，仅本地试算'));
     });
 
-    function showActive(text, config) {
-        devices.open(config);
-        active = text;
-        $('quick-stop').hidden = !text;
-        $('quick-stop').textContent = '停止自动应答 · ' + text;
-        $('active-rules').textContent = text ? '运行中 · ' + text : '当前未启用自动应答';
-        $('live-state').hidden = !text || !activeHasState;
-        $('disarm').disabled = !text;
-        $('arm').textContent = text ? '重新启用' : '启用应答';
-    }
-    function updatePort() {
-        $('reply-port').textContent = port() ? '本地监听端口 ' + port() : '请先回主界面启动 UDP 监听';
-        $('arm').disabled = !port();
-    }
     function renderBindings() {
         const sourceFields = draft.request.filter(f => ['data', 'fixed'].includes(f.kind) && f.name);
         const targets = draft.response.filter(f => f.kind === 'data' && f.name);
@@ -466,19 +453,20 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
 
     const chosen = () => saved.filter(p => selected.has(p.name));
     const caseKey = () => 'netCmdCases.' + JSON.stringify([...selected].sort());
-    function clearResults() {
-        $('case-summary').textContent = '';
-        $('case-results').replaceChildren();
-    }
     const caseDrafts = new Map();
     function restoreCases() {
+        $('rule-count').textContent = '已选 ' + selected.size + ' 项';
         trial.refreshGenerator();
-        clearResults();
-        $('scenario').value = caseDrafts.get(caseKey()) ?? localStorage.getItem(caseKey()) ?? '';
+        $('trial-panel').hidden = true;
+        const key = caseKey();
+        $('scenario').value = caseDrafts.get(key) ?? localStorage.getItem(key) ?? '';
+        $('scenario').placeholder = selected.size === 1
+            ? '留空使用模板请求 · ' + P.generateRequests(chosen()[0], 1)[0]
+            : '请求 HEX  =>  预期响应（可选）';
     }
     $('scenario').oninput = () => {
         caseDrafts.set(caseKey(), $('scenario').value);
-        clearResults();
+        $('trial-panel').hidden = true;
     };
     action('save-scenario', () => {
         if (!selected.size) throw new Error('请先勾选规则');
@@ -498,120 +486,72 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         'EB 90 00 0D 00 01 00 03 10 24 C0 0D 0A => EB 90 00 14 00 01 00 03 90 FF C9 00 F5 02 00 03 B1 F9 0D 0A',
         'EB 90 00 0D 00 02 00 04 10 26 B4 0D 0A => EB 90 00 14 00 02 00 04 90 FF C9 00 F5 01 00 03 68 8D 0D 0A'
     ].join('\n');
-    function installExample(profiles, text, name, help) {
+    function install(profiles, names, text) {
         const next = saved.slice();
-        const names = [];
+        const aliases = new Map();
         for (const profile of profiles) {
             const base = profile.name;
             let n = 1;
             while (next.some(p => p.name === profile.name && JSON.stringify(p) !== JSON.stringify(profile))) {
-                profile.name = base + ' (' + (++n) + ')';
+                const suffix = ' (' + (++n) + ')';
+                profile.name = base.slice(0, 48 - suffix.length) + suffix;
             }
+            aliases.set(base, profile.name);
             if (!next.some(p => p.name === profile.name)) next.push(profile);
-            names.push(profile.name);
         }
         selected.clear();
-        names.forEach(name => selected.add(name));
+        for (const name of names) selected.add(aliases.get(name));
         persist(next);
-        if (!$('scenario').value || $('scenario').value === text || confirm('替换当前测试序列为示例？已保存的序列在手动保存前不会改变。')) {
+        if (text !== undefined && (!$('scenario').value || $('scenario').value === text || confirm('用载入的序列替换当前内容？已保存的序列不会改变。'))) {
             $('scenario').value = text;
-            caseDrafts.set(caseKey(), text);
+            $('scenario').oninput();
         }
-        clearResults();
-        status('已选中' + name + '示例。' + ($('sequence-panel').hidden ? '点击启用应答后生效。' : help));
+        return aliases;
     }
-    action('power-example', () => installExample(P.stateExamples(), demoText, '电源', '依次查询、开机、复查，再检查另一台设备。'));
-    action('station-example', () => installExample(P.stationExamples(), stationCases, '站控', '查询 1 号站、切换远程模式、回读，再查询 2 号站。'));
-
-    action('run-scenario', () => {
-        clearResults();
-        const results = P.runScenario(chosen(), $('scenario').value);
-        let passed = 0;
-        let failed = 0;
-        const fragment = document.createDocumentFragment();
-        for (const [i, result] of results.entries()) {
-            if (result.error) failed++;
-            else if (result.checked) passed++;
-            const row = document.createElement('div');
-            row.className = 'case-row';
-            const badge = document.createElement('strong');
-            badge.textContent = result.error ? '失败' : result.criteria ? '字段通过' : result.checked ? '通过' : '未断言';
-            badge.className = result.error ? 'failed' : result.checked ? 'passed' : 'unchecked';
-            const title = document.createElement('span');
-            title.textContent = (i + 1) + ' · ' + (result.name || '请求');
-            const description = document.createElement('code');
-            description.textContent = [result.summary, result.actual, result.criteria && '核对 ' + JSON.stringify(result.criteria), result.error].filter(Boolean).join('\n');
-            row.append(badge, title, description);
-            fragment.appendChild(row);
-        }
-        $('case-results').replaceChildren(fragment);
-        $('case-summary').textContent = `${passed} 通过 · ${failed} 失败 · ${results.length - passed - failed} 未断言`;
-        status('离线测试已完成，未影响正在运行的 UDP 会话');
-    });
-
+    function example(type) {
+        const station = type === 'station';
+        const profiles = station ? P.stationExamples() : P.stateExamples();
+        install(profiles, profiles.map(p => p.name), station ? stationCases : demoText);
+    }
     const devices = window.createDevicePanel({ api, action, status, log });
-
     const trial = window.createTrialPanel({ api, action, status, log, recordLog, target, port, chosen });
+    const flow = window.createFlowPanel({
+        api, action, status, log, port, chosen, library: () => saved, install, example, devices, trial,
+        isDirty: () => dirty
+    });
     function setMode(mode) {
-        for (const key of ['edit', 'offline', 'trial', 'reply']) {
-            $(key + '-mode').setAttribute('aria-pressed', String(key === mode));
-        }
-        $('template-tools').hidden = $('editor-panel').hidden = mode !== 'edit';
-        $('reply-panel').hidden = mode === 'edit';
-        $('sequence-panel').hidden = !['offline', 'trial'].includes(mode);
-        $('sequence-title').textContent = mode === 'trial' ? 'UDP 实测序列' : '按顺序模拟请求';
-        $('trial-panel').hidden = $('trial-intro').hidden = mode !== 'trial';
-        $('offline-intro').hidden = $('offline-panel').hidden = mode !== 'offline';
-        $('online-panel').hidden = mode !== 'reply';
+        const editing = mode === 'edit';
+        $('edit-mode').setAttribute('aria-pressed', String(editing));
+        $('flow-mode').setAttribute('aria-pressed', String(!editing));
+        $('template-tools').hidden = $('editor-panel').hidden = !editing;
+        $('flow-panel').hidden = editing;
         $('studio').querySelector('.studio-main').scrollTop = 0;
-        status(dirty ? '编辑中的模板尚未保存，联调使用已保存的规则' : '');
+        status(dirty ? '编辑中的模板尚未保存，联调使用已保存的模板' : '');
+        if (editing) $('live-state').hidden = true;
+        else return flow.open();
     }
     action('edit-mode', () => setMode('edit'));
-    action('trial-mode', () => {
-        if ($('trial-panel').hidden) trial.open();
-        setMode('trial');
-    });
-    action('offline-mode', () => setMode('offline'));
-    action('reply-mode', async () => {
-        setMode('reply');
-        updatePort();
-        await devices.refresh();
-    });
-    action('arm', async () => {
-        if (dirty) throw new Error('请先保存当前修改，或切换到已保存的模板');
-        const profiles = chosen();
-        if (active && activeHasState && !confirm('重新启用将重置所有设备状态，继续吗？')) return;
-        const peer = $('reply-peer').value.trim();
-        const local = port();
-        if (!profiles.length) throw new Error('请勾选至少一个已保存的模板');
-        const config = await api.configureReply({ peer, profiles, port: local });
-        const text = local + ' ← ' + peer + ' · ' + profiles.map(p => p.name).join('、');
-        activeHasState = profiles.some(p => !!p.state);
-        showActive(text, config);
-        status('UDP 自动应答已启用');
-        log('启用 UDP 自动应答 · ' + text);
-    });
-    async function stop() {
-        await api.configureReply(null);
-        showActive('');
-        status('自动应答已停止');
-        log('UDP 自动应答已停止');
-    }
-    action('disarm', stop);
-    action('quick-stop', stop);
-    api?.onServerStatus(state => {
-        if (!state.running) showActive('');
-        updatePort();
+    action('flow-mode', () => setMode('flow'));
+    action('use-profile', () => {
+        if (dirty || !saved.some(p => p.name === draft.name)) {
+            if (!saved.some(p => p.name === draft.name) && !confirm('将当前协议保存为「' + draft.name + '」并进入联调？')) return;
+            if (!saveProfile()) return;
+        }
+        selected.clear();
+        selected.add(draft.name);
+        renderLibrary();
+        restoreCases();
+        flow.basic();
+        return setMode('flow');
     });
     action('studio-open', () => {
         const t = target();
         $('target-label').textContent = t.protocol.toUpperCase() + ' → ' + t.ip + ':' + t.port;
-        updatePort();
-        renderFields();
+        if (!$('editor-panel').hidden) renderFields();
         $('studio').showModal();
-        if (!$('online-panel').hidden && !$('reply-panel').hidden) return devices.refresh();
+        if (!$('flow-panel').hidden) return flow.open();
     });
     action('studio-close', () => $('studio').close());
     renderLibrary();
-    showActive('');
+    restoreCases();
 };

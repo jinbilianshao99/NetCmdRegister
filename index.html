@@ -301,9 +301,7 @@
             <div class="studio-line">
                 <h2 id="studio-title">协议模拟台</h2>
                 <button id="edit-mode" aria-pressed="true">协议编辑</button>
-                <button id="offline-mode">离线联调</button>
-                <button id="trial-mode">UDP 实测</button>
-                <button id="reply-mode">UDP 自动应答</button>
+                <button id="flow-mode" aria-pressed="false">联调验证</button>
                 <button id="studio-close" class="right">关闭</button>
             </div>
             <div class="studio-line" id="template-tools">
@@ -314,25 +312,41 @@
                 <input id="profile-name" class="right" maxlength="48" placeholder="模板名称" aria-label="模板名称">
                 <button id="save-profile" class="primary">保存模板</button>
                 <button id="delete-profile">删除</button>
-                <span class="hint">改名保存为新模板</span>
+                <button id="use-profile" title="只选用当前已保存的模板进入联调">用此模板联调</button>
             </div>
         </header>
         <div class="studio-main">
-            <section id="reply-panel" hidden>
-                <div class="studio-line">
-                    <h3>选择已保存的规则</h3>
-                    <button id="station-example" class="right">载入站控示例</button>
-                    <button id="power-example">载入电源联动示例</button>
-                </div>
-                <div id="rule-list"></div>
-                <section id="sequence-panel" hidden>
+            <section id="flow-panel" hidden>
+                <div id="flow-design">
                     <div class="studio-line">
-                        <h3 id="sequence-title">按顺序模拟请求</h3>
-                        <button id="generate-toggle" class="right" aria-expanded="false" aria-controls="generate-panel">从模板生成请求</button>
-                        <button id="save-scenario">保存序列</button>
+                        <h3>选择协议</h3>
+                        <span class="hint" id="rule-count"></span>
+                        <select id="flow-example" class="right" aria-label="载入示例">
+                            <option value="">载入示例…</option>
+                            <option value="power">开关设置与回读</option>
+                            <option value="station">模式切换与遥测</option>
+                            <option value="client">申请通道后提交数据</option>
+                            <option value="server">应答通道申请和提交</option>
+                            <option value="pulse">周期上报并响应查询</option>
+                        </select>
+                        <button id="flow-import">导入方案</button>
+                        <button id="flow-export">导出方案</button>
                     </div>
-                    <p id="offline-intro">每行一条 HEX 请求，可用 <code>=&gt;</code> 追加预期响应。每次运行从初始状态开始，不发网络包。</p>
-                    <p id="trial-intro" hidden>每行一条请求，逐条发送并等待回包。默认验帧，追加 <code>=&gt; 响应 HEX</code> 比对整帧，追加 <code>=&gt; {"工作模式":"02"}</code> 核对指定数据项。</p>
+                    <div id="rule-list"></div>
+                    <div class="studio-line flow-tasks">
+                        <button id="offline-mode" aria-pressed="true">本地验证</button>
+                        <button id="trial-mode" aria-pressed="false">下发命令</button>
+                        <button id="reply-mode" aria-pressed="false">模拟设备</button>
+                        <label class="right"><input id="advanced" type="checkbox"> 自定义步骤</label>
+                    </div>
+                    <p id="task-hint" class="hint"></p>
+                    <div id="sequence-panel">
+                        <div class="studio-line">
+                            <h3>请求序列</h3>
+                            <button id="use-selection" class="right">填入勾选的请求</button>
+                            <button id="generate-toggle" aria-expanded="false" aria-controls="generate-panel">批量生成</button>
+                            <button id="save-scenario">保存序列</button>
+                        </div>
                     <div id="generate-panel" hidden>
                         <div class="studio-line">
                             <label>已选模板<select id="generate-profile"></select></label>
@@ -348,77 +362,94 @@
                         </div>
                         <p class="hint">从模板初值开始，每条加 1 并重算校验。建议选响应中原样回填的流水号。追加不会发包。</p>
                     </div>
-                    <textarea id="scenario" rows="4" spellcheck="false" aria-label="联调测试序列" placeholder="请求 HEX => 预期响应 HEX"></textarea>
-                    <div id="offline-panel">
-                        <div class="studio-line">
-                            <button id="run-scenario" class="primary">运行测试</button>
-                            <span id="case-summary" role="status"></span>
-                        </div>
-                        <div id="case-results"></div>
+                    <textarea id="scenario" rows="4" spellcheck="false" aria-label="联调测试序列" placeholder="请求 HEX  =>  预期响应（可选）"></textarea>
+                        <p class="hint">每行一条请求。用 =&gt; 追加响应 HEX 或 {"字段名":"01"} 核对结果。只选一个模板时，留空即使用模板初值。</p>
                     </div>
-                    <div id="trial-panel" hidden>
-                        <div id="trial-target" class="studio-line">
-                            <label>目标 IPv4<input id="trial-ip" maxlength="15" spellcheck="false"></label>
-                            <label>UDP 端口<input type="number" min="1" max="65535" id="trial-port"></label>
-                            <label>超时 (ms)<input type="number" min="50" max="60000" id="trial-timeout" value="1000"></label>
-                            <label>步间等待 (ms)<input type="number" min="0" max="60000" id="trial-interval" value="200"></label>
-                            <label><input type="checkbox" id="trial-halt" checked> 失败即停</label>
-                            <button id="trial-main" class="right" title="重新填入主界面的目标地址与端口">主界面目标</button>
-                            <button id="trial-local" title="使用本机已启动的 UDP 监听端口">本机监听</button>
+                    <div id="flow-steps" hidden>
+                        <div class="studio-line flow-heading">
+                            <h3>交互步骤</h3>
+                            <span id="flow-name" class="hint"></span>
+                            <button id="flow-prev" class="right">上一页</button>
+                            <span id="flow-page"></span>
+                            <button id="flow-next">下一页</button>
+                            <button id="flow-add">＋ 添加步骤</button>
                         </div>
-                        <div class="studio-line trial-actions">
-                            <button id="trial-run" class="primary">开始 UDP 实测</button>
-                            <button id="trial-stop" hidden>停止实测</button>
-                            <span id="trial-state" role="status">将实际发包，控制指令可能改变设备状态。</span>
-                            <label class="right" id="trial-filter" hidden><input type="checkbox" id="trial-errors"> 仅看异常</label>
-                            <button id="trial-export" disabled>导出报告 JSON</button>
+                        <div class="flow-table">
+                            <div class="flow-grid flow-labels">
+                                <span>步骤</span><span>本端动作</span><span>协议模板</span><span>发送前 ms</span><span>超时 ms</span><span>成功</span><span>失败</span><span>配置</span>
+                            </div>
+                            <div id="flow-rows"></div>
                         </div>
-                        <div id="trial-summary"></div>
-                        <div id="trial-results"></div>
+                        <p class="hint">点「字段」填写数据、保存变量或核对回包。被动接收的超时填 0 可持续等待，跳回本步可循环。</p>
+                        <label id="background-label"><input id="background" type="checkbox"> 同时用勾选的模板应答其他请求</label>
                     </div>
+                </div>
+                <div class="studio-line flow-connection" id="trial-target">
+                    <label id="bind-local">本地端口 <input id="flow-local" type="number" min="1" max="65535"></label>
+                    <label id="peer-ip">对端 IPv4 <input id="trial-ip" maxlength="15" spellcheck="false"></label>
+                    <label id="peer-port">对端端口 <input type="number" min="0" max="65535" id="trial-port"></label>
+                    <label id="timeout-label">超时 ms <input type="number" min="50" max="60000" id="trial-timeout" value="1000"></label>
+                    <label id="interval-label">步间 ms <input type="number" min="0" max="60000" id="trial-interval" value="200"></label>
+                    <label id="halt-label"><input type="checkbox" id="trial-halt" checked> 失败即停</label>
+                    <button id="trial-main">主界面目标</button>
+                    <button id="trial-local">本机监听</button>
+                    <label id="partner-label">模拟对端 <select id="flow-partner">
+                        <option value="auto">用步骤模板自动应答</option>
+                        <option value="server">示例 · 数据应答方</option>
+                        <option value="client">示例 · 数据发起方</option>
+                        <option value="file">从方案文件载入…</option>
+                    </select></label>
+                    <button id="execute" class="primary right">开始验证</button>
+                    <button id="trial-stop" hidden>停止下发</button>
+                </div>
+                <div class="studio-line" id="running-bar" hidden>
+                    <strong id="active-rules"></strong>
+                    <button class="right" id="disarm">停止模拟</button>
+                </div>
+                <section id="flow-display" hidden>
+                    <div class="studio-line"><strong id="flow-status" role="status"></strong><span class="right" id="flow-counts"></span></div>
+                    <div id="flow-trace"></div>
                 </section>
-                <section id="online-panel">
-                    <p id="reply-port"></p>
-                    <p>仅唯一匹配且校验通过时，从监听端口原路应答。</p>
-                    <div class="studio-line">
-                        <label>允许的对端 IPv4 <input id="reply-peer" value="127.0.0.1"></label>
-                        <button id="arm" class="primary">启用应答</button>
-                        <button id="disarm">停止应答</button>
+                <section id="trial-panel" hidden>
+                    <div class="studio-line trial-actions">
+                        <span id="trial-state" role="status"></span>
+                        <label class="right" id="trial-filter" hidden><input type="checkbox" id="trial-errors"> 仅看异常</label>
+                        <button id="trial-export" disabled>导出报告 JSON</button>
                     </div>
-                    <p id="active-rules"></p>
-                    <p class="hint">关闭模拟台后继续运行。修改模板后需重新启用。重新启用、停止应答或刷新窗口会清空状态。</p>
-                    <div id="live-state" hidden>
-                        <div class="studio-line">
-                            <h3>在线设备控制</h3>
-                            <button id="refresh-state">刷新快照</button>
-                            <button id="reset-state">重置全部状态</button>
-                        </div>
-                        <div id="state-editor" hidden>
-                            <div class="state-controls">
-                                <label>状态变量<select id="live-key"></select></label>
-                                <label>设备地址 · HEX<input id="live-address" autocomplete="off" maxlength="96"></label>
-                                <label>输入格式<select id="live-format">
-                                    <option value="hex">HEX</option>
-                                    <option value="uint-be">无符号整数 · 大端</option>
-                                    <option value="uint-le">无符号整数 · 小端</option>
-                                    <option value="int-be">有符号整数 · 大端</option>
-                                    <option value="int-le">有符号整数 · 小端</option>
-                                </select></label>
-                                <label id="live-raw">新值<input id="live-value" autocomplete="off" maxlength="192"></label>
-                            </div>
-                            <div id="live-typed" class="typed-value"></div>
-                            <div class="studio-line">
-                                <span id="live-preview" role="status"></span>
-                                <button id="apply-state" class="primary right">应用到此设备</button>
-                                <button id="restore-state">恢复此变量</button>
-                            </div>
-                            <p class="hint">下一次查询生效。后续控制报文仍可更新此值。修改前若收到新值，请刷新快照。</p>
-                        </div>
-                        <h3>已写入的状态</h3>
-                        <output id="state-values"></output>
-                    </div>
+                    <div id="trial-summary"></div>
+                    <div id="trial-results"></div>
                 </section>
             </section>
+            <div id="live-state" hidden>
+                <div class="studio-line">
+                    <h3>在线设备控制</h3>
+                    <button id="refresh-state">刷新快照</button>
+                    <button id="reset-state">重置全部状态</button>
+                </div>
+                <div id="state-editor" hidden>
+                    <div class="state-controls">
+                        <label>状态变量<select id="live-key"></select></label>
+                        <label>设备地址 · HEX<input id="live-address" autocomplete="off" maxlength="96"></label>
+                        <label>输入格式<select id="live-format">
+                            <option value="hex">HEX</option>
+                            <option value="uint-be">无符号整数 · 大端</option>
+                            <option value="uint-le">无符号整数 · 小端</option>
+                            <option value="int-be">有符号整数 · 大端</option>
+                            <option value="int-le">有符号整数 · 小端</option>
+                        </select></label>
+                        <label id="live-raw">新值<input id="live-value" autocomplete="off" maxlength="192"></label>
+                    </div>
+                    <div id="live-typed" class="typed-value"></div>
+                    <div class="studio-line">
+                        <span id="live-preview" role="status"></span>
+                        <button id="apply-state" class="primary right">应用到此设备</button>
+                        <button id="restore-state">恢复此变量</button>
+                    </div>
+                    <p class="hint">下一次查询或推送生效。后续控制报文仍可更新此值。修改前若收到新值，请刷新快照。</p>
+                </div>
+                <h3>已写入的状态</h3>
+                <output id="state-values"></output>
+            </div>
             <section id="editor-panel">
                 <nav class="studio-line">
                     <button id="show-request">请求帧</button>
@@ -506,6 +537,9 @@
     <script src="field-editor.js"></script>
     <script src="device-panel.js"></script>
     <script src="trial-panel.js"></script>
+    <script src="flow-model.js"></script>
+    <script src="flow-steps.js"></script>
+    <script src="flow-panel.js"></script>
     <script src="studio.js"></script>
     <script src="utils.js"></script>
     <script src="renderer.js"></script>

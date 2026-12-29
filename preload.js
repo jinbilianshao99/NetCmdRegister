@@ -45,11 +45,19 @@ contextBridge.exposeInMainWorld('electronAPI', {
     importProfile: () => ipcRenderer.invoke('import-commands', true),
     version: process.argv.find(arg => arg.startsWith('--netcmd-version='))?.split('=')[1],
     deviceState: request => ipcRenderer.invoke('device-state', request),
-    configureReply: config => ipcRenderer.invoke('configure-reply', config),
+    stopFlow: () => ipcRenderer.invoke('stop-flow'),
     onAutoReply: callback => {
         const handler = (_event, data) => callback(data);
         ipcRenderer.on('auto-reply', handler);
         return () => ipcRenderer.removeListener('auto-reply', handler);
+    },
+    importFlow: () => ipcRenderer.invoke('import-commands', 'flow'),
+    startFlow: config => ipcRenderer.invoke('start-flow', config),
+    exportFlow: data => ipcRenderer.invoke('export-flow', data),
+    onFlowProgress: callback => {
+        const handler = (_event, data) => callback(data);
+        ipcRenderer.on('flow-progress', handler);
+        return () => ipcRenderer.removeListener('flow-progress', handler);
     },
     runTrial: config => ipcRenderer.invoke('run-trial', config),
     stopTrial: () => ipcRenderer.invoke('stop-trial'),

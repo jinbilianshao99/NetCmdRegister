@@ -1,0 +1,239 @@
+{
+  "kind": "netcmd-flow",
+  "version": 1,
+  "name": "数据应答方",
+  "steps": [
+    {
+      "template": "通道申请",
+      "action": "answer",
+      "delay": 0,
+      "timeout": 0,
+      "next": "next",
+      "failure": "fail",
+      "save": [],
+      "fill": [],
+      "counter": null,
+      "check": null
+    },
+    {
+      "template": "数据提交",
+      "action": "answer",
+      "delay": 0,
+      "timeout": 0,
+      "next": "next",
+      "failure": "fail",
+      "save": [],
+      "fill": [],
+      "counter": null,
+      "check": {
+        "field": "通道号",
+        "value": "12 34"
+      }
+    }
+  ],
+  "services": [],
+  "profiles": [
+    {
+      "version": 1,
+      "name": "通道申请",
+      "request": [
+        {
+          "name": "帧头",
+          "kind": "fixed",
+          "size": 1,
+          "value": "A5"
+        },
+        {
+          "name": "长度",
+          "kind": "length",
+          "size": 1,
+          "order": "be"
+        },
+        {
+          "name": "序号",
+          "kind": "data",
+          "size": 1,
+          "value": "01"
+        },
+        {
+          "name": "命令",
+          "kind": "fixed",
+          "size": 1,
+          "value": "10"
+        },
+        {
+          "kind": "check",
+          "name": "校验",
+          "size": 1,
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "kind": "fixed",
+          "size": 1,
+          "value": "5A"
+        }
+      ],
+      "response": [
+        {
+          "name": "帧头",
+          "kind": "fixed",
+          "size": 1,
+          "value": "A5"
+        },
+        {
+          "name": "长度",
+          "kind": "length",
+          "size": 1,
+          "order": "be"
+        },
+        {
+          "name": "序号",
+          "kind": "copy",
+          "size": 1,
+          "source": "序号"
+        },
+        {
+          "name": "命令",
+          "kind": "fixed",
+          "size": 1,
+          "value": "90"
+        },
+        {
+          "name": "通道号",
+          "kind": "data",
+          "size": 2,
+          "value": "12 34"
+        },
+        {
+          "kind": "check",
+          "name": "校验",
+          "size": 1,
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "kind": "fixed",
+          "size": 1,
+          "value": "5A"
+        }
+      ]
+    },
+    {
+      "version": 1,
+      "name": "数据提交",
+      "request": [
+        {
+          "name": "帧头",
+          "kind": "fixed",
+          "size": 1,
+          "value": "A5"
+        },
+        {
+          "name": "长度",
+          "kind": "length",
+          "size": 1,
+          "order": "be"
+        },
+        {
+          "name": "序号",
+          "kind": "data",
+          "size": 1,
+          "value": "01"
+        },
+        {
+          "name": "命令",
+          "kind": "fixed",
+          "size": 1,
+          "value": "11"
+        },
+        {
+          "name": "通道号",
+          "kind": "data",
+          "size": 2,
+          "value": "00 00"
+        },
+        {
+          "name": "数据",
+          "kind": "data",
+          "size": 1,
+          "value": "2A"
+        },
+        {
+          "kind": "check",
+          "name": "校验",
+          "size": 1,
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "kind": "fixed",
+          "size": 1,
+          "value": "5A"
+        }
+      ],
+      "response": [
+        {
+          "name": "帧头",
+          "kind": "fixed",
+          "size": 1,
+          "value": "A5"
+        },
+        {
+          "name": "长度",
+          "kind": "length",
+          "size": 1,
+          "order": "be"
+        },
+        {
+          "name": "序号",
+          "kind": "copy",
+          "size": 1,
+          "source": "序号"
+        },
+        {
+          "name": "命令",
+          "kind": "fixed",
+          "size": 1,
+          "value": "91"
+        },
+        {
+          "name": "通道号",
+          "kind": "copy",
+          "size": 2,
+          "source": "通道号"
+        },
+        {
+          "name": "结果",
+          "kind": "data",
+          "size": 1,
+          "value": "00"
+        },
+        {
+          "kind": "check",
+          "name": "校验",
+          "size": 1,
+          "algorithm": "xor",
+          "order": "be",
+          "range": "field",
+          "startField": "序号"
+        },
+        {
+          "name": "帧尾",
+          "kind": "fixed",
+          "size": 1,
+          "value": "5A"
+        }
+      ]
+    }
+  ]
+}

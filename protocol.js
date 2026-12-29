@@ -228,9 +228,14 @@
     }
 
     // 会话内按地址和变量名共享状态。先计算候选值，再通过循环检查，最后统一提交。
-    function responder(profiles, { summaries = false } = {}) {
+    function responder(profiles, { summaries = false, services = null } = {}) {
         if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32) throw new Error('请选择 1 至 32 条规则');
-        const rules = profiles.map(compile);
+        return compiledResponder(profiles.map(compile), { summaries, services });
+    }
+
+    // 已经编译的步骤、自动应答与状态操作共用字段定义。按名称和长度分别建索引。
+    function compiledResponder(rules, { summaries = false, services = null } = {}) {
+        const byName = services && new Map(rules.map(rule => [rule.name, rule]));
         const schema = new Map();
         const memory = new Map();
         const rulesBySize = new Map();
@@ -264,8 +269,12 @@
                 schema.set(key, item);
             }
         }
+        // 后台只遍历启用的规则，回包循环保护仍覆盖所有模板。
+        const routes = services && services.size < rules.length
+            ? new Map(Array.from(rulesBySize, ([size, bucket]) => [size, bucket.filter(r => services.has(r.name))]))
+            : rulesBySize;
         function respond(bytes, criteria) {
-            const candidates = rulesBySize.get(bytes.length);
+            const candidates = routes.get(bytes.length);
             if (!candidates) return null;
             let rule = null;
             for (let i = 0; i < candidates.length; i++) {
@@ -275,10 +284,13 @@
                 }
             }
             if (!rule) return null;
+            return buildReply(rule, bytes, criteria);
+        }
+
+        function buildReply(rule, bytes, criteria, overrides = []) {
             // 离线断言先校验字段定义，错误的用例不能改写后续步骤读取的状态。
             const checks = summaries && criteria ? fieldChecks(rule.response, criteria) : null;
             const updates = [];
-            const overrides = [];
             if (rule.state) {
                 const { device, bindings } = rule.state;
                 const address = hex(bytes.subarray(device.offset, device.offset + device.size));
@@ -313,6 +325,13 @@
             if (summaries) result.summary = summarize(rule.response, reply);
             return result;
         }
+        // 角色步骤明确指定模板。与后台应答共享同一份设备状态和循环保护。
+        if (services) respond.forRule = (name, bytes, overrides) => {
+            const rule = byName.get(name);
+            if (!rule?.request.matches(bytes)) throw new Error('请求与角色模板不符');
+            return buildReply(rule, bytes, null, overrides);
+        };
+        respond.hasState = schema.size > 0;
         respond.snapshot = () => Array.from(memory.values(), ({ address, key, value }) => ({ address, key, value: hex(value) }));
         // 仅暴露可被查询的变量。限制固定设备地址，避免写入永远无法读回的记录。
         respond.variables = () => Array.from(schema, ([key, item]) => ({
@@ -420,12 +439,16 @@
         });
     }
 
-    function validateTrialOptions({ ip, port, timeout, interval, stopOnFailure }) {
+    function validatePeer(ip) {
         const octets = typeof ip === 'string' ? ip.split('.') : [];
         if (octets.length !== 4 || octets.some(n => !/^(0|[1-9]\d{0,2})$/.test(n) || Number(n) > 255)
             || Number(octets[0]) === 0 || Number(octets[0]) >= 224) {
             throw new Error('请指定单个设备的 IPv4 地址');
         }
+    }
+
+    function validateTrialOptions({ ip, port, timeout, interval, stopOnFailure }) {
+        validatePeer(ip);
         if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('目标端口须为 1 至 65535');
         if (!Number.isInteger(timeout) || timeout < 50 || timeout > 60000) throw new Error('超时须为 50 至 60000 ms');
         if (!Number.isInteger(interval) || interval < 0 || interval > 60000) throw new Error('间隔须为 0 至 60000 ms');
@@ -435,24 +458,30 @@
     // 实测必须先校验整组请求，避免发出前几条控制指令后才发现后续用例有误。
     function planTrial(profiles, text) {
         if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32) throw new Error('请勾选 1 至 32 条规则');
-        const rules = profiles.map(compile);
+        const rules = new Map();
+        for (const profile of profiles) {
+            const rule = compile(profile);
+            const size = rule.request.size;
+            if (!rules.has(size)) rules.set(size, []);
+            rules.get(size).push(rule);
+        }
         return scenarioLines(text).map((line, i) => {
             try {
                 const { input, expected, criteria } = parseStep(line);
-                const matches = rules.filter(r => r.request.matches(input));
+                const sameLength = rules.get(input.length) || [];
+                const matches = sameLength.filter(r => r.request.matches(input));
                 if (!matches.length) {
-                    const sameLength = rules.filter(r => r.request.size === input.length);
                     const hint = sameLength.length === 1 ? sameLength[0].request.mismatch(input) : '请核对帧长、固定值和校验';
                     throw new Error('请求未匹配 · ' + hint);
                 }
                 if (matches.length > 1) throw new Error('请求同时命中 ' + matches.map(r => r.name).join('、'));
-                const { name, response } = matches[0];
+                const { name, request, response } = matches[0];
                 if (expected) {
                     const issue = response.mismatch(expected, input);
                     if (issue) throw new Error('预期响应 · ' + issue);
                 }
                 const checks = criteria ? fieldChecks(response, criteria) : null;
-                return { name, response, input, expected, checks };
+                return { name, request, response, input, expected, checks };
             } catch (err) {
                 throw new Error('第 ' + (i + 1) + ' 条 · ' + err.message);
             }
@@ -628,7 +657,7 @@
     }
 
     const api = { fieldValue, encodeField, describeField, encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, stationExamples, runScenario,
-        planTrial, validateTrialOptions, generateRequests, summarize, difference, fieldDifference };
+        compiledResponder, fieldChecks, planTrial, validatePeer, validateTrialOptions, generateRequests, summarize, difference, fieldDifference };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.Protocol = api;
 })();
