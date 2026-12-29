@@ -107,7 +107,7 @@ window.createDevicePanel = ({ api, action, status, log }) => {
             log(detail);
             status(detail);
         } else if (operation === 'reset') {
-            log('已重置 UDP 模拟设备状态');
+            log('已重置模拟设备状态');
             status('全部设备状态已恢复初值');
         } else status('已刷新在线状态');
     }

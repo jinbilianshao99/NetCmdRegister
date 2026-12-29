@@ -528,7 +528,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         return install(profiles, profiles.map(p => p.name), station ? stationCases : demoText);
     }
     const devices = window.createDevicePanel({ api, action, status, log });
-    const trial = window.createTrialPanel({ api, action, status, log, recordLog, target, port, chosen });
+    const trial = window.createTrialPanel({ api, action, status, log, recordLog, target, chosen });
     const flow = window.createFlowPanel({
         api, action, status, log, port, chosen, library: () => saved, install, example, devices, trial,
         isDirty: () => dirty

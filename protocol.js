@@ -482,7 +482,8 @@
         }
     }
 
-    function validateTrialOptions({ ip, port, timeout, interval, stopOnFailure }) {
+    function validateTrialOptions({ ip, port, timeout, interval, stopOnFailure, protocol = 'UDP' }) {
+        if (!['UDP', 'TCP'].includes(protocol)) throw new Error('实测协议须为 UDP 或 TCP');
         validatePeer(ip);
         if (!Number.isInteger(port) || port < 1 || port > 65535) throw new Error('目标端口须为 1 至 65535');
         if (!Number.isInteger(timeout) || timeout < 50 || timeout > 60000) throw new Error('超时须为 50 至 60000 ms');

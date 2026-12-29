@@ -1,5 +1,7 @@
-// 一次实测使用一个独立的、连接到指定对端的 UDP 套接字。同一时刻只等待一条响应。
+// 每批使用一个独立的 UDP 套接字或 TCP 连接。同一时刻只等待一条响应。
 const dgram = require('node:dgram');
+const net = require('node:net');
+const { compileFraming } = require('./tcp-framing');
 const { performance } = require('node:perf_hooks');
 const { clearTimeout } = require('node:timers');
 const P = require('./protocol');
@@ -22,12 +24,14 @@ function statistics(rows) {
 function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }) {
     P.validateTrialOptions(config);
     const plan = P.planTrial(config.profiles, config.text);
-    const { ip, port, timeout, interval, stopOnFailure } = config;
+    const { ip, port, timeout, interval, stopOnFailure, protocol = 'UDP' } = config;
+    const tcp = protocol === 'TCP';
+    const decoder = tcp && compileFraming(plan, 'response')();
     const report = {
-        protocol: 'UDP', ip, port, timeout, interval, stopOnFailure, startedAt: Date.now(),
+        protocol, ip, port, timeout, interval, stopOnFailure, startedAt: Date.now(),
         total: plan.length, results: []
     };
-    const socket = dgram.createSocket('udp4');
+    const socket = tcp ? new net.Socket() : dgram.createSocket('udp4');
     return new Promise((resolve, reject) => {
         let timer;
         let pending;
@@ -38,7 +42,8 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
             done = true;
             clearTimeout(timer);
             signal.removeEventListener('abort', stop);
-            socket.close();
+            if (tcp) socket.destroy();
+            else socket.close();
             if (error && !report.results.length) return reject(error);
             if (error) report.error = error.message;
             const skipped = plan.length - report.results.length;
@@ -60,7 +65,8 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
             if (done) return;
             if (status === 'cancelled') return finish('cancelled');
             if (status === 'error') return finish('error');
-            if (error && stopOnFailure) return finish('failed');
+            // TCP 超时后不能假定下一段数据属于下一步，也不重发可能已经执行的控制命令。
+            if (error && (stopOnFailure || (tcp && ['timeout', 'invalid'].includes(status)))) return finish('failed');
             if (row.index === plan.length) return finish('completed');
             timer = setTimeout(sendNext, interval);
         }
@@ -70,15 +76,21 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
         }
         function fail(err) {
             if (done) return;
-            if (pending) complete('error', err.message);
+            if (pending) complete('error', err.message + partial());
             else finish('error', err);
         }
+        function partial() {
+            if (!tcp || !decoder.buffered.length) return '';
+            pending.partial = P.hex(decoder.buffered);
+            return ' · TCP 帧未收全，已收 ' + decoder.buffered.length + ' B';
+        }
         function expire() {
-            if (pending.ignored) complete('invalid', '未收到合格响应 · ' + pending.firstRejected.error);
-            else complete('timeout', `等待 ${timeout} ms 未收到响应`);
+            if (pending.ignored) complete('invalid', '未收到合格响应 · ' + pending.firstRejected.error + partial());
+            else complete('timeout', `等待 ${timeout} ms 未收到完整响应` + partial());
         }
         function sendNext() {
             if (done) return;
+            if (tcp && decoder.buffered.length) return fail(new Error('步间收到不完整的 TCP 帧，已停止后续下发'));
             const i = report.results.length;
             const { name, input, expected, checks } = plan[i];
             const row = pending = {
@@ -91,19 +103,21 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
             if (done) return;
             timer = setTimeout(expire, timeout);
             try {
-                socket.send(input, err => {
+                const sent = err => {
                     if (err) {
                         if (pending === row) fail(err);
                         return;
                     }
-                    onPacket('sent', input, report.localPort, 'UDP 实测 · ' + name);
-                });
+                    onPacket('sent', input, report.localPort, protocol + ' 实测 · ' + name);
+                };
+                if (tcp) socket.write(input, sent);
+                else socket.send(input, sent);
             } catch (err) {
                 fail(err);
             }
         }
         socket.on('error', fail);
-        socket.on('message', bytes => {
+        function receive(bytes) {
             if (!pending || done) return;
             const received = performance.now();
             if (received - started >= timeout) return expire();
@@ -122,12 +136,26 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
             const error = checks ? P.fieldDifference(checks, bytes) : P.difference(expected, bytes, response);
             const success = checks ? 'matched' : expected ? 'passed' : 'validated';
             complete(error ? 'mismatch' : success, error, bytes, received);
-        });
+        }
+        if (tcp) {
+            socket.setNoDelay(true);
+            socket.on('data', chunk => {
+                try {
+                    for (const frame of decoder.split(chunk)) {
+                        receive(frame);
+                        if (done) break;
+                    }
+                } catch (err) { fail(err); }
+            });
+            socket.on('end', () => fail(new Error('TCP 对端已断开连接')));
+            timer = setTimeout(() => fail(new Error('TCP 连接超时')), 5000);
+        } else socket.on('message', receive);
         if (signal.aborted) return stop();
         signal.addEventListener('abort', stop, { once: true });
         try {
             socket.connect(port, ip, () => {
                 if (done) return;
+                clearTimeout(timer);
                 report.localPort = socket.address().port;
                 sendNext();
             });

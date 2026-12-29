@@ -177,7 +177,7 @@
         });
         if (steps.length) checkPaths(steps);
         const respond = local.size && !flow.batch ? P.compiledResponder([...local].map(name => templates.get(name)), { services }) : null;
-        return { steps, respond, services };
+        return { steps, respond, services, serviceRules: [...services].map(name => templates.get(name)) };
     }
 
     // 批量 HEX 转步骤时，只保留数据项的实际值。后续编辑会重算长度和校验。

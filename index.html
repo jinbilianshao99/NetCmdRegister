@@ -385,6 +385,7 @@
                     </div>
                 </div>
                 <div class="studio-line flow-connection" id="trial-target">
+                    <label id="transport-label">协议 <select id="transport"><option>UDP</option><option>TCP</option></select></label>
                     <label id="bind-local">本地端口 <input id="flow-local" type="number" min="1" max="65535"></label>
                     <label id="peer-ip">对端 IPv4 <input id="trial-ip" maxlength="15" spellcheck="false"></label>
                     <label id="peer-port">对端端口 <input type="number" min="0" max="65535" id="trial-port"></label>
@@ -404,6 +405,7 @@
                 </div>
                 <div class="studio-line" id="running-bar" hidden>
                     <strong id="active-rules"></strong>
+                    <span id="tcp-connections" hidden></span>
                     <button class="right" id="disarm">停止模拟</button>
                 </div>
                 <section id="flow-display" hidden>

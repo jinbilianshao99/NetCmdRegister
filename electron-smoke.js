@@ -474,8 +474,47 @@ async function testWindow(win) {
     await delay(600);
     assert.equal(packets.length, afterStop);
     peer.close();
-    await evaluate('toggleUdpBtn.click()');
+    // TCP 服务与主界面的 UDP 监听互不占用。复用模拟设备模板完成一批设置、回读与报告导出。
+    const probe = net.createServer();
+    probe.listen(0, host);
+    await once(probe, 'listening');
+    const devicePort = probe.address().port;
+    await new Promise(resolve => probe.close(resolve));
+    await evaluate(`
+        clickId('studio-open');
+        example('power');
+        clickId('reply-mode');
+        setInput('transport', 'TCP', 'change');
+        setInput('flow-local', '${devicePort}');
+        setInput('trial-ip', '127.0.0.1');
+        clickId('execute');
+    `);
+    await until("textOf('active-rules').includes('TCP " + devicePort + "')");
+    assert.equal(await evaluate('isServerRunning'), true);
+    await evaluate("window.electronAPI.stopUDPServer()");
     await until('!isServerRunning');
+    assert.equal(await evaluate("document.getElementById('quick-stop').hidden"), false);
+    const inspector = net.createConnection(devicePort, host);
+    await once(inspector, 'connect');
+    await until("textOf('tcp-connections').includes('已连接 1')");
+    inspector.end();
+    await until("textOf('tcp-connections').includes('等待客户端')");
+    await evaluate("clickId('trial-mode'); clickId('trial-local'); clickId('execute')");
+    await until("textOf('trial-state').includes('TCP') && textOf('trial-summary').includes('4 通过')");
+    await until("logRows.innerText.includes('TCP 接收帧')");
+    await evaluate("clickId('trial-export')");
+    await until("textOf('studio-status').includes('已导出 TCP 实测报告')");
+    const tcpReport = JSON.parse(fs.readFileSync(filePath));
+    assert.equal(tcpReport.protocol, 'TCP');
+    assert.equal(tcpReport.port, devicePort);
+    assert.equal(tcpReport.stats.passed, 4);
+    await evaluate("clickId('reply-mode')");
+    await until("textOf('state-values').includes('电源 = 01')");
+    await evaluate("clickId('studio-close'); clickId('quick-stop')");
+    await until("document.getElementById('quick-stop').hidden");
+    probe.listen(devicePort, host);
+    await once(probe, 'listening');
+    probe.close();
     udp.close();
     tcp.close();
     win.close();
@@ -488,7 +527,7 @@ const fail = err => {
 setTimeout(() => fail('Electron 测试超时'), 35000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
-        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧与 UDP 自动应答、设备状态、站控工程量、枚举、状态位、离线联调、UDP 实测、报告导出、流程双向交互、离线对练与动态推送通过');
+        console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧、UDP / TCP 自动应答与实测、设备状态、工程量、枚举、状态位、离线联调、报告导出、流程双向交互、离线对练与动态推送通过');
         app.exit(0);
     }).catch(fail));
 });

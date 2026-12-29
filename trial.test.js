@@ -2,7 +2,7 @@ const dgram = require('node:dgram');
 const { once } = require('node:events');
 const { setTimeout: delay } = require('node:timers/promises');
 const P = require('./protocol');
-const { runTrial } = require('./udp-trial');
+const { runTrial } = require('./trial');
 
 const ip = '127.0.0.1';
 const query = 'EB90000D000100011025A00D0A';

@@ -1,5 +1,5 @@
 // 离线和实测共享请求文本。只有明确点击实测并确认后，才把完整序列交给主进程。
-window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, chosen }) => {
+window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen }) => {
     const $ = id => document.getElementById(id);
     const P = window.Protocol;
     const scenario = $('scenario');
@@ -94,6 +94,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         const body = document.createElement('code');
         body.textContent = [
             row.error, row.summary, '请求 ' + row.request, row.actual && '响应 ' + row.actual,
+            row.partial && '未完整接收 ' + row.partial,
             row.expectedFields && '核对 ' + JSON.stringify(row.expectedFields),
             row.status === 'mismatch' && row.expected && '预期 ' + row.expected,
             row.ignored && `忽略 ${row.ignored} 帧 · 首帧 ${row.firstRejected.error}`,
@@ -123,8 +124,8 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         if (data.skipped) counts.push(data.skipped + ' 未执行');
         if (ignored) counts.push('忽略 ' + ignored + ' 帧');
         if (meanMs !== null) counts.push('平均响应 ' + meanMs.toFixed(2) + ' ms');
-        const end = { completed: '已执行完毕', failed: '失败即停', cancelled: '已停止', error: '通信错误' }[data.reason];
-        state.textContent = '上次实测 · ' + data.ip + ':' + data.port + ' · ' + new Date(data.startedAt).toLocaleTimeString('zh-CN') + ' · ' + end;
+        const end = { completed: '已执行完毕', failed: '失败后停止', cancelled: '已停止', error: '通信错误' }[data.reason];
+        state.textContent = '上次实测 · ' + data.protocol + ' ' + data.ip + ':' + data.port + ' · ' + new Date(data.startedAt).toLocaleTimeString('zh-CN') + ' · ' + end;
         if (data.error) state.textContent += ' · ' + data.error;
         state.className = failed || cancelled || data.error ? 'issue' : 'success';
         $('trial-filter').hidden = !rows.some(r => r.error || r.ignored);
@@ -145,7 +146,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         running = value;
         $('flow-design').inert = value;
         $('scenario').disabled = value;
-        for (const el of document.querySelectorAll('#studio header button:not(#studio-close), #trial-target input, #trial-target button:not(#trial-stop)')) el.disabled = value;
+        for (const el of document.querySelectorAll('#studio header button:not(#studio-close), #trial-target input, #transport, #trial-target button:not(#trial-stop)')) el.disabled = value;
         $('execute').hidden = value;
         $('trial-stop').hidden = !value;
         $('trial-export').disabled = value || !report;
@@ -163,11 +164,13 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         if (!initialized) useMain();
         initialized = true;
     }
-    action('trial-main', useMain);
-    action('trial-local', () => {
-        if (!port()) throw new Error('请先在「模拟设备」启动应答');
-        setTarget('127.0.0.1', port());
-        status('已填入本机端口，请确认已启用匹配的应答规则。实测可能改写模拟设备状态。');
+    action('trial-main', () => {
+        const wire = target().protocol.toUpperCase();
+        if (wire === 'TCP' && $('advanced').checked) throw new Error('自定义步骤仅支持 UDP，请取消勾选后再使用 TCP 目标');
+        $('transport').value = wire;
+        $('transport').onchange();
+        useMain();
+        status('已填入主界面 ' + wire + ' 目标，请确认地址和端口');
     });
     function prepare() {
         $('flow-display').hidden = true;
@@ -198,6 +201,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
     async function run(text) {
         if (running || !$('studio').open) return;
         const config = {
+            protocol: $('transport').value,
             profiles: chosen(), text, ip: $('trial-ip').value.trim(), port: Number($('trial-port').value),
             timeout: Number($('trial-timeout').value), interval: $('trial-interval').valueAsNumber,
             stopOnFailure: $('trial-halt').checked
@@ -211,7 +215,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         const names = [...new Set(plan.map(step => step.name))].join('、');
         const unlinked = plan.some(step => !step.response.fields.some(f => f.kind === 'copy'));
         const hint = unlinked ? '\n部分响应未回填请求字段，请注意同类迟到包。' : '';
-        if (!confirm(`向 ${dest} 发送 ${total} 条 UDP 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
+        if (!confirm(`向 ${dest} 发送 ${total} 条 ${config.protocol} 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
         prepare();
         setRunning(true);
         status('正在实测，关闭模拟台会停止后续请求。');
@@ -223,7 +227,9 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         try {
             const data = await api.runTrial(config);
             renderReport(data);
-            status('通过表示整帧一致，字段通过仅核对指定数据项。所有合格响应均检查帧结构、回填字段和校验。');
+            if (data.error || data.stats.failed) status(data.error || '存在失败项，请查看步骤详情或导出报告。', true);
+            else if (data.reason === 'cancelled') status('已停止下发，已发出的请求无法撤回。');
+            else status('通过表示整帧一致，字段通过仅核对指定数据项。所有合格响应均检查帧结构、回填字段和校验。');
         } catch (err) {
             state.textContent = '实测未完成';
             throw err;
@@ -241,8 +247,8 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, port, 
         const result = await api.exportTrial(JSON.stringify(report, null, 2));
         if (result.canceled) return;
         if (!result.success) throw new Error(result.error);
-        status(report.protocol === 'offline' ? '已导出本地验证报告' : '已导出 UDP 实测报告');
+        status(report.protocol === 'offline' ? '已导出本地验证报告' : '已导出 ' + report.protocol + ' 实测报告');
     });
     refreshGenerator();
-    return { open, refreshGenerator, offline, run };
+    return { open, refreshGenerator, offline, run, setTarget, running: () => running };
 };

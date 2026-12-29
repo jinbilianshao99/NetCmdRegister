@@ -3,7 +3,7 @@
  * Electron 应用的主进程脚本
  * * 主要功能：
  * 1. 创建和管理应用窗口
- * 2. 处理 UDP 服务端和客户端的生命周期
+ * 2. 处理 UDP / TCP 服务端和客户端的生命周期
  * 3. 通过 IPC 与渲染进程通信
  * 4. (新增) 处理文件导入导出逻辑
  * * @file 主进程入口文件
@@ -20,8 +20,9 @@ const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
 const { createFlow, createPair } = require('./udp-flow');
+const { createTcpDevice } = require('./tcp-device');
 const { createPacketLog } = require('./packet-log');
-const { runTrial } = require('./udp-trial');
+const { runTrial } = require('./trial');
 const { isValidHexPayload } = require('./utils');
 
 /**
@@ -89,7 +90,7 @@ const createWindow = () => {
                 signal: controller.signal,
                 onProgress: notify,
                 onPacket: (type, bytes, localPort, name) => notify({ packet: {
-                    type, localPort, name, time: Date.now(), protocol: 'UDP',
+                    type, localPort, name, time: Date.now(), protocol: config.protocol || 'UDP', framed: true,
                     address: config.ip + ':' + config.port, rawHex: Buffer.from(bytes).toString('hex')
                 } })
             });
@@ -109,9 +110,13 @@ const createWindow = () => {
     win.webContents.on('did-start-loading', stopSimulation);
     win.webContents.on('render-process-gone', stopSimulation);
 
-    ipcMain.handle('start-flow', (event, config) => {
+    ipcMain.handle('start-flow', async (event, config) => {
         if (!isTrustedSender(event)) throw new Error('非法调用来源');
-        if (simulation && (!simulation.standalone || config?.pair || config?.flow?.steps?.length !== 0)) throw new Error('请先停止正在运行的模拟');
+        const protocol = config?.protocol ?? 'UDP';
+        if (!['UDP', 'TCP'].includes(protocol)) throw new Error('模拟协议无效');
+        if (simulation && (simulation.tcp || protocol === 'TCP' || !simulation.standalone || config?.pair || config?.flow?.steps?.length !== 0)) {
+            throw new Error('请先停止正在运行的模拟');
+        }
         const session = ++nextSession;
         const notify = info => {
             if (simulation?.session !== session) return;
@@ -122,6 +127,30 @@ const createWindow = () => {
             }
             if (!win.isDestroyed()) win.webContents.send('flow-progress', { ...info, session });
         };
+        if (protocol === 'TCP') {
+            if (config.pair || config.peerPort !== 0 || !config.port) throw new Error('请检查 TCP 模拟端口与任务');
+            const engine = createTcpDevice(config, {
+                connections: count => notify({ connections: count }),
+                packet: (type, bytes, address, name) => {
+                    if (simulation?.session !== session) return;
+                    packets.append({ type, protocol, address, name, framed: true, localPort: config.port, time: Date.now(),
+                        rawHex: Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength).toString('hex') });
+                },
+                log: (message, level = 'info') => {
+                    if (simulation?.session === session && !win.isDestroyed()) win.webContents.send('log-message', message, level);
+                },
+                failed: message => notify({ result: 'failed', message, received: 0, sent: 0, time: Date.now() })
+            });
+            simulation = { session, tcp: true, standalone: true, engine, respond: engine.respond };
+            try {
+                await engine.start();
+                if (simulation?.session !== session) throw new Error('TCP 监听已取消');
+                return { session, variables: engine.respond.variables(), hasState: !!engine.respond.hasState };
+            } catch (err) {
+                if (simulation?.session === session) stopSimulation();
+                throw err;
+            }
+        }
         if (config?.pair) {
             const engine = createPair(config.flow, config.pair, notify);
             simulation = { engine, session };
@@ -267,7 +296,7 @@ const createWindow = () => {
             return;
         }
         
-        stopSimulation();
+        if (simulation?.peer) stopSimulation();
         const socket = udpServer;
         udpServer = null;
         socket.close(() => {
@@ -365,8 +394,8 @@ const createWindow = () => {
         filters: [{ name: 'JSON', extensions: ['json'] }]
     }));
     ipcMain.handle('export-trial', (event, data) => saveText(event, data, {
-        title: '导出 UDP 实测报告',
-        defaultPath: `udp-trial-${Date.now()}.json`,
+        title: '导出联调验证报告',
+        defaultPath: `netcmd-trial-${Date.now()}.json`,
         filters: [{ name: 'JSON', extensions: ['json'] }]
     }));
     ipcMain.handle('export-log', (event, data) => saveText(event, data, {

@@ -5,6 +5,14 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
     const P = window.Protocol;
     const advanced = $('advanced');
     const local = $('flow-local');
+    const transport = $('transport');
+    const protocol = () => advanced.checked ? 'UDP' : transport.value;
+    const localPorts = {};
+    local.oninput = () => { localPorts[protocol()] = local.value; };
+    transport.onchange = () => {
+        local.value = localPorts[protocol()] ?? local.value;
+        layout();
+    };
     const partner = $('flow-partner');
     const trace = $('flow-trace');
     const scenario = $('scenario');
@@ -26,6 +34,8 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         const custom = advanced.checked;
         const offline = mode === 'offline';
         const listen = mode === 'reply';
+        const tcp = protocol() === 'TCP';
+        const mustStop = listen && active && (tcp || active.protocol === 'TCP');
         const batch = !custom && !listen;
         const fixed = !offline && !batch;
         const busy = active && !active.standalone;
@@ -38,6 +48,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         $('trial-target').classList.toggle('local-only', batch && offline);
         show('flow-steps', custom);
         show('partner-label', custom && offline);
+        show('transport-label', !offline && !custom);
         show('bind-local', fixed);
         show('peer-ip', !offline);
         show('peer-port', !offline && !listen);
@@ -45,12 +56,17 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         for (const id of ['trial-local', 'timeout-label', 'interval-label', 'halt-label']) show(id, batch && !offline);
         show('running-bar', !!active);
         show('live-state', !$('flow-panel').hidden && !!active?.hasState);
-        local.disabled = !!port();
-        if (port() || !local.value) local.value = port() || $('local-port').value;
-        $('execute').textContent = offline ? '开始验证' : listen ? (active ? '重启模拟' : '启动模拟') : custom ? '启动收发' : '确认下发';
+        const bound = tcp ? (active?.protocol === 'TCP' && active.localPort) : port();
+        local.disabled = !!bound || trial.running();
+        if (bound || !local.value) local.value = bound || $('local-port').value;
+        $('execute').disabled = pending || !!mustStop || trial.running();
+        $('execute').textContent = offline ? '开始验证' : listen ? (active && !mustStop ? '重启模拟' : '启动模拟') : custom ? '启动收发' : '确认下发';
         $('task-hint').textContent = offline ? (custom ? '仅在内存中交换报文。最多 15 秒或 200 帧。' : '按模板生成响应并核对结果，不会发送网络数据。')
+            : mustStop ? '要更换模板或监听设置，请先停止当前模拟。停止 TCP 模拟会断开所有客户端。'
+            : listen && tcp ? '作为 TCP 服务端，只接受指定 IPv4，按模板分帧并原连接应答。停止模拟会关闭端口。'
             : listen ? '用勾选的模板自动应答，回包发往请求来源端口。关闭模拟台后继续运行。'
             : custom ? '从本地监听端口收发。先接收时，对端端口填 0 可识别首个匹配来源。关闭模拟台后继续运行。'
+            : tcp ? '每批共用一条 TCP 连接，逐条等待响应。超时或断线将停止后续下发。'
             : '使用临时 UDP 端口，按顺序发送并等待响应。关闭模拟台会停止后续下发。';
     }
     function switchMode(next) {
@@ -60,6 +76,13 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (mode === 'reply' && active?.hasState) return devices.refresh();
     }
     for (const key of ['offline','trial','reply']) action(key + '-mode', () => switchMode(key));
+    action('trial-local', () => {
+        const dest = protocol() === 'TCP' ? (active?.protocol === 'TCP' && active.localPort) : port();
+        if (!dest) throw new Error('请先在「模拟设备」启动 ' + protocol() + ' 应答');
+        if (active?.protocol === protocol() && active.peer !== '127.0.0.1') throw new Error('本机联调请将模拟设备允许的对端设为 127.0.0.1 后重新启动');
+        trial.setTarget('127.0.0.1', dest);
+        status('已填入本机 ' + protocol() + ' 端口。实测可能改写模拟设备状态。');
+    });
 
     function templates() {
         const items = chosen();
@@ -204,12 +227,17 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         return { ...F.create('自动应答'), profiles: flow.profiles, services: flow.profiles.map(p => p.name) };
     }
 
+    function showClients(count) {
+        $('tcp-connections').textContent = count ? '已连接 ' + count + ' 个客户端' : '等待客户端连接';
+    }
     function activated(config, text = '') {
         active = config;
         devices.open(config);
         $('quick-stop').hidden = !config;
         $('quick-stop').textContent = '停止模拟 · ' + text;
         $('active-rules').textContent = text;
+        show('tcp-connections', config?.protocol === 'TCP');
+        showClients(0);
         $('disarm').textContent = config?.offline ? '停止验证' : '停止模拟';
         layout();
     }
@@ -217,6 +245,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
     function progress(info) {
         if (pending) { early.push(info); return; }
         if (info.session !== active?.session) return;
+        if (info.connections !== undefined) return showClients(info.connections);
         const label = (info.number ? '第 ' + info.number + ' 步 · ' : '') + info.message;
         if (info.result || (info.number && !/^(收|发) · /.test(info.message))) {
             $('flow-status').textContent = label;
@@ -250,7 +279,8 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         const pair = offline ? counterpart(flow) : null;
         const peer = $('trial-ip').value.trim();
         const peerPort = standalone ? 0 : $('trial-port').valueAsNumber;
-        const localPort = port() || local.valueAsNumber;
+        const tcp = protocol() === 'TCP';
+        const localPort = tcp ? local.valueAsNumber : port() || local.valueAsNumber;
         if (pair) F.compile(pair);
         else {
             const passive = standalone || !F.active(steps[0].action);
@@ -262,15 +292,16 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
                 const loop = steps.some((s, i) => s.next <= i + 1 || s.failure <= i + 1);
                 if (!confirm(`将从本地 UDP ${localPort} 与 ${peer}:${peerPort || '首个匹配端口'} 实际收发。\n共 ${steps.length} 步，后台应答 ${flow.services.length} 条。${loop ? '包含循环。' : ''}\n关闭模拟台后继续运行，可从主界面停止。确认启动？`)) return;
             }
-            if (!port() && !await api.startUDPServer(localPort)) throw new Error('启动监听失败，请检查端口占用');
+            if (!tcp && !port() && !await api.startUDPServer(localPort)) throw new Error('启动监听失败，请检查端口占用');
         }
-        const config = await api.startFlow(pair ? { flow, pair } : { flow, port: localPort, peer, peerPort });
-        const endpoint = offline ? '本地验证 · ' + pair.name : 'UDP ' + localPort + ' ↔ ' + peer + (standalone ? ' · ' + flow.services.join('、') : ':' + (peerPort || '自动'));
+        const wire = protocol();
+        const config = await api.startFlow(pair ? { flow, pair } : { protocol: wire, flow, port: localPort, peer, peerPort });
+        const endpoint = offline ? '本地验证 · ' + pair.name : wire + ' ' + localPort + ' ↔ ' + peer + (standalone ? ' · ' + flow.services.join('、') : ':' + (peerPort || '自动'));
         trace.replaceChildren();
         $('flow-display').hidden = standalone;
         $('trial-panel').hidden = true;
         $('flow-panel').closest('.studio-main').scrollTop = 0;
-        activated({ ...config, standalone, offline }, endpoint);
+        activated({ ...config, standalone, offline, protocol: wire, localPort, peer }, endpoint);
         status('运行中 · ' + endpoint);
         log('启动 · ' + endpoint);
     }
@@ -281,12 +312,13 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
             return mode === 'offline' ? trial.offline(requests()) : trial.run(requests());
         }
         pending = true;
-        $('flow-design').inert = $('execute').disabled = true;
+        $('flow-design').inert = $('trial-target').inert = $('execute').disabled = true;
         early = [];
         try { await start(); }
         finally {
             pending = false;
-            $('flow-design').inert = $('execute').disabled = false;
+            $('flow-design').inert = $('trial-target').inert = false;
+            layout();
             early.forEach(progress);
             early = [];
         }
@@ -306,7 +338,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
     action('disarm', stop);
     action('quick-stop', stop);
     api?.onServerStatus(state => {
-        if (!state.running) clear();
+        if (!state.running && active?.protocol === 'UDP' && !active.offline) clear();
         layout();
     });
     return { basic, running: () => !!active, open() {

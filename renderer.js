@@ -113,7 +113,7 @@ const createLogNode = row => {
         node.append(row.message);
     } else {
         const rx = row.type === 'recv';
-        const direction = rx ? (row.protocol === 'TCP' ? '接收块' : '接收') : '发送';
+        const direction = !rx ? '发送' : row.protocol !== 'TCP' ? '接收' : row.framed ? '接收帧' : '接收块';
         const port = rx && row.localPort ? ` → 本地:${row.localPort}` : '';
         const text = NCU.decodeHex(row.rawHex, rx ? decodeSelect.value : 'hex');
         const label = rx ? '' : row.name + ' · ';

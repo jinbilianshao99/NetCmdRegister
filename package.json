@@ -2,7 +2,7 @@
   "name": "net-cmd-register",
   "description": "网络命令注册器，支持 UDP / TCP 报文调试、自定义协议和多步流程模拟。",
   "main": "./main.js",
-  "version": "1.7.1",
+  "version": "1.8.0",
   "author": "liansixin",
   "license": "MIT",
   "build": {
@@ -50,7 +50,7 @@
     "test": "jest",
     "test:electron": "electron electron-smoke.js",
     "benchmark:log": "electron benchmark-log.js",
-    "lint": "eslint packet-log.js flow-model.js udp-flow.js flow-steps.js flow-panel.js flow.test.js udp-trial.js trial-panel.js udp-trial.test.js field-values.js field-editor.js benchmark-match.js device-panel.js protocol.js studio.js protocol.test.js main.js preload.js renderer.js utils.js utils.test.js electron-smoke.js benchmark-log.js",
+    "lint": "eslint packet-log.js flow-model.js udp-flow.js flow-steps.js flow-panel.js flow.test.js trial.js tcp-framing.js tcp-device.js tcp.test.js trial-panel.js trial.test.js field-values.js field-editor.js benchmark-match.js device-panel.js protocol.js studio.js protocol.test.js main.js preload.js renderer.js utils.js utils.test.js electron-smoke.js benchmark-log.js",
     "build": "electron-builder",
     "build:linux": "electron-builder --linux",
     "build:win": "electron-builder --win"
