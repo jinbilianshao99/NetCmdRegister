@@ -55,7 +55,7 @@
     function compile(flow) {
         if (flow?.kind !== 'netcmd-flow' || flow.version !== 1) throw new Error('请使用版本 1 的流程包');
         if (typeof flow.name !== 'string' || !flow.name.trim() || flow.name.length > 48) throw new Error('流程名称需要 1 至 48 个字符');
-        if (!Array.isArray(flow.steps) || flow.steps.length > 200) throw new Error('请配置 最多 200 个步骤');
+        if (!Array.isArray(flow.steps) || flow.steps.length > 200) throw new Error('最多可配置 200 个步骤');
         if (!Array.isArray(flow.profiles) || !flow.profiles.length || flow.profiles.length > 32) throw new Error('请使用 1 至 32 个已保存模板');
         const templates = new Map(flow.profiles.map(p => [p.name, P.compile(p)]));
         if (templates.size !== flow.profiles.length) throw new Error('流程包有同名模板');
@@ -63,6 +63,7 @@
         const services = new Set(flow.services);
         if (flow.batch !== undefined && (typeof flow.batch !== 'string' || flow.steps.length || !flow.batch.trim())) throw new Error('请检查批量请求格式');
         if (!flow.steps.length && !services.size) throw new Error('请选择应答模板或添加步骤');
+        if (flow.batch !== undefined) P.planCompiled([...services].map(name => templates.get(name)), flow.batch);
         const local = new Set(services);
         const widths = new Map();
         function variable(key, field) {
@@ -142,7 +143,8 @@
                     assertion = { field, key: check.key, value: check.key ? null : P.encodeValue(check.value, 'hex', field.size) };
                 }
                 let expected, checks;
-                if (raw.expect) {
+                if (raw.expect !== undefined) {
+                    if (typeof raw.expect !== 'string' || !raw.expect.trim()) throw new Error('预期为空，请填写或移除预期');
                     if (action !== 'ask') throw new Error('预期响应只用于请求后等响应');
                     if (raw.expect.trim().startsWith('{')) {
                         const criteria = JSON.parse(raw.expect);
@@ -150,9 +152,22 @@
                         checks = P.fieldChecks(rx, criteria);
                     } else {
                         expected = P.parse(raw.expect);
-                        const issue = rx.mismatch(expected);
+                        // 在实发前核对静态回填值。运行中的变量和计数器要等收到响应后再核对。
+                        const unknown = new Set(fill.filter(m => m.key).map(m => m.field.name));
+                        if (sequence) unknown.add(sequence.field.name);
+                        if (unknown.size) {
+                            for (const f of tx.fields) if (f.kind === 'check') unknown.add(f.name);
+                        }
+                        const input = tx.build(null, fill.filter(m => m.value).map(m => ({ offset: m.field.offset, value: m.value })));
+                        const issue = rx.mismatch(expected, input, unknown);
                         if (issue) throw new Error('预期响应 · ' + issue);
                     }
+                }
+                if (assertion && !assertion.key) {
+                    const f = assertion.field;
+                    const prior = expected ? P.hex(expected.subarray(f.offset, f.offset + f.size))
+                        : checks?.find(c => c.field === f)?.raw;
+                    if (prior && prior !== assertion.value) throw new Error(f.name + ' 的接收核对和批量预期不一致');
                 }
                 return { rule, action, rx, save, fill, sequence, check: assertion, expected, checks, delay, timeout, failure,
                     next: next === 'next' ? (index + 1 === flow.steps.length ? 'end' : index + 2) : next };

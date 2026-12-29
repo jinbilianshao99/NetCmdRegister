@@ -5,6 +5,13 @@
 
 **NetCmdRegister** 是面向嵌入式开发和测试人员的 UDP / TCP 报文调试工具。可以保存命令、按字段配置协议，也可以代替联调环境中缺少的设备，验证请求、响应和状态变化。
 
+## 1.7.1 更新
+
+- 核对失败或超时后结束会显示失败。异常跳转后即使执行到最后，也会提示异常次数及原因。
+- 导入前检查批量请求和预期响应，取消时不改变当前选择。自定义步骤可在发包前发现静态回填值和预期冲突。
+- 优化长 HEX 解析、响应校验和大批量用例的翻页。收发日志按批传递，每条仍保留时间、方向与原始字节。
+- [审查与性能测试记录](docs/REVIEW-1.7.1.md) · [使用指南](PROTOCOL.md) · [安装包](https://github.com/jinbilianshao99/NetCmdRegister/releases/latest)
+
 ## 1.7.0 更新
 
 协议模拟台集中到「协议编辑」和「联调验证」。同一组模板可以反复用于以下任务。
@@ -141,7 +148,7 @@ npm run lint      # 运行 ESLint 检查
 
 Jest 覆盖协议编解码、模板与设备状态、日志处理和 UDP 实测。网络测试只在本机回环地址收发，使用系统分配的临时端口。
 
-日志基准从主进程注入 250 个模拟接收事件，计时至渲染进程处理完消息后的第二次动画帧回调，包含 IPC 和界面刷新。对比 a40bc8f 时，将 benchmark-log.js 复制到旧版根目录并运行 `npx electron benchmark-log.js --legacy`，还原旧版每包两条 IPC。建议使用相同窗口大小和运行环境，交替运行五轮取中位数。该测试不衡量网络吞吐量或丢包率。
+日志基准从主进程注入 250 个模拟接收事件，计时至渲染进程处理完消息后的第二次动画帧回调。结果包含 IPC 和界面刷新，不能据此推断网络吞吐量或丢包率。运行 `node benchmark-match.js` 可测量解析、响应核对和多规则匹配。可另传旧版 `protocol.js` 路径进行同机对比。
 
 ## 打包
 
@@ -159,7 +166,7 @@ npm run build:win     # 打包 Windows（NSIS 安装包，含 32/64 位）
 1. 运行语法检查、ESLint 与单元测试（任一失败即终止）
 2. 在 Linux 上打包 AppImage / deb / rpm
 3. 在 Windows 上打包 NSIS 安装包
-4. 校验产物完整性（尺寸异常则失败）
+4. 核对标签和应用版本，检查安装包数量、大小，生成 SHA256SUMS.txt 并复核
 5. 创建 GitHub Release 并上传全部产物
 
 也可以到 Actions 页面手动触发（workflow_dispatch）。
@@ -175,6 +182,7 @@ git push origin "$tag"
 ```
 NetCmdRegister/
 ├── main.js                      # Electron 主进程：窗口管理、UDP/TCP 服务、文件 IO
+├── packet-log.js                # 收发日志合并与窗口重载清理
 ├── protocol.js                  # 协议编译、组帧、校验和匹配
 ├── field-values.js              # 定点十进制换算和字段格式校验
 ├── field-editor.js              # 字段格式设置与共享输入控件

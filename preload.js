@@ -46,11 +46,6 @@ contextBridge.exposeInMainWorld('electronAPI', {
     version: process.argv.find(arg => arg.startsWith('--netcmd-version='))?.split('=')[1],
     deviceState: request => ipcRenderer.invoke('device-state', request),
     stopFlow: () => ipcRenderer.invoke('stop-flow'),
-    onAutoReply: callback => {
-        const handler = (_event, data) => callback(data);
-        ipcRenderer.on('auto-reply', handler);
-        return () => ipcRenderer.removeListener('auto-reply', handler);
-    },
     importFlow: () => ipcRenderer.invoke('import-commands', 'flow'),
     startFlow: config => ipcRenderer.invoke('start-flow', config),
     exportFlow: data => ipcRenderer.invoke('export-flow', data),
@@ -94,11 +89,11 @@ contextBridge.exposeInMainWorld('electronAPI', {
     },
 
     /**
-     * 监听原始接收数据（用于按不同编码解码显示）
+     * 批量接收报文日志，保留各条原始字节与收发顺序
      */
-    onRecvMessage: (callback) => {
+    onPacketLog: (callback) => {
         const handler = (_event, data) => callback(data);
-        ipcRenderer.on('recv-message', handler);
-        return () => ipcRenderer.removeListener('recv-message', handler);
+        ipcRenderer.on('packet-log', handler);
+        return () => ipcRenderer.removeListener('packet-log', handler);
     }
 });

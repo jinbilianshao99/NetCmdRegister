@@ -339,3 +339,27 @@ describe('站控工程量与状态位', () => {
         expect(() => P.responder(profiles)).toThrow(/格式不一致/);
     });
 });
+
+describe('回归 · HEX 编解码及匹配', () => {
+    test('允许大小写及空白，拒绝空串、非 HEX、半字节和超长内容', () => {
+        expect(P.hex(P.parse(' 0\tA\nFf\u00a0A\u3000b '))).toBe('0A FF AB');
+        expect(P.parse('aF '.repeat(4096))).toHaveLength(4096);
+        for (const s of ['', ' ', '0', '０0', 'gg', '000', 'FF'.repeat(4097)]) expect(() => P.parse(s)).toThrow();
+    });
+    test.each(Object.keys(P.algorithms))('%s 在两种字节序下组帧、匹配和错误偏移一致', algorithm => {
+        for (const order of ['be','le']) {
+            const f = { name: '校验', kind: 'check', order, algorithm, size: P.algorithms[algorithm][1] };
+            const bytes = Uint8Array.from({ length: 256 }, (_, i) => i);
+            const frame = P.compileFrame([{ name: '数据', kind: 'data', size: bytes.length, value: P.hex(bytes) }, f]);
+            const packet = frame.build();
+            const sum = P.checksum(algorithm, bytes);
+            const expected = f.size === 1 ? [sum] : [sum >>> 8, sum & 255];
+            expect([...packet.slice(256)]).toEqual(order === 'le' ? expected.reverse() : expected);
+            expect(frame.mismatch(packet)).toBe('');
+            expect(frame.matches(packet)).toBe(true);
+            packet[256] ^= 1;
+            expect(frame.matches(packet)).toBe(false);
+            expect(frame.mismatch(packet)).toMatch(/校验 不匹配.*期望.*实际/);
+        }
+    });
+});

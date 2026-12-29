@@ -2012,6 +2012,7 @@ textarea {
 #flow-display { margin: 12px 0; background: var(--accent-soft); border-color: var(--accent-border); }
 #flow-status.completed { color: var(--success-text); }
 #flow-status.failed { color: var(--danger-text); }
+#flow-status.warning, #flow-trace .warning { color: var(--warning-text); }
 #flow-trace {
     margin-top: 8px;
     max-height: 125px;

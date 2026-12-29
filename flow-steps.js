@@ -24,9 +24,20 @@ window.createFlowSteps = ({ library, changed, status }) => {
     function select(title, options, value, update) {
         const el = node('select');
         el.setAttribute('aria-label', title);
-        for (const [key, label] of options) el.add(new window.Option(label, key));
-        if (!options.some(([key]) => key === value)) el.add(new window.Option('缺失 · ' + value, value));
-        el.value = value;
+        const selected = options.find(([key]) => key === value);
+        // 大型步骤表仅渲染当前选项。键盘聚焦和鼠标展开都先装入完整列表。
+        function populate() {
+            el.onpointerdown = el.onfocus = null;
+            const fragment = document.createDocumentFragment();
+            for (const [key, label] of options) fragment.append(new window.Option(label, key));
+            if (!selected) fragment.append(new window.Option('缺失 · ' + value, value));
+            el.replaceChildren(fragment);
+            el.value = value;
+        }
+        if (options.length > 24) {
+            el.add(new window.Option(selected?.[1] ?? '缺失 · ' + value, value));
+            el.onpointerdown = el.onfocus = populate;
+        } else populate();
         el.onchange = () => { changed(); update(el.value); };
         return el;
     }
@@ -165,6 +176,9 @@ window.createFlowSteps = ({ library, changed, status }) => {
         const profiles = library();
         if (!steps.length) fragment.append(node('p', '添加步骤，或从右上角载入示例。'));
         const targets = steps.map((_, i) => [String(i + 1), '第 ' + (i + 1) + ' 步']);
+        const profileOptions = profiles.map(p => [p.name, p.name]);
+        const successOptions = [['next', '下一步'], ['end', '结束'], ...targets];
+        const failureOptions = [['fail', '报错停止'], ...targets];
         const first = page * pageSize;
         steps.slice(first, first + pageSize).forEach((s, offset) => {
             const i = first + offset;
@@ -172,7 +186,7 @@ window.createFlowSteps = ({ library, changed, status }) => {
             row.className = 'flow-grid flow-row';
             const profile = profiles.find(p => p.name === s.template);
             const action = select('本端动作', Object.entries(R.actions), s.action, value => reset(s.template, value));
-            const template = select('协议模板', profiles.map(p => [p.name, p.name]), s.template, value => reset(value, s.action));
+            const template = select('协议模板', profileOptions, s.template, value => reset(value, s.action));
             function reset(name, type) {
                 if ((s.save.length || s.fill.length || s.counter || s.check || s.expect) && !confirm('更换动作或模板会清除此步的字段配置，继续吗？')) return render();
                 steps[i] = { ...R.step(name, type), next: s.next, failure: s.failure,
@@ -183,11 +197,14 @@ window.createFlowSteps = ({ library, changed, status }) => {
             delay.disabled = !R.active(s.action);
             const timeout = input('超时', s, 'timeout', true);
             timeout.disabled = !R.incoming(s.action);
-            function link(key, first) {
-                return select(key === 'next' ? '成功跳转' : '失败跳转', [first, ['end', '结束'], ...targets], String(s[key]),
+            function link(key) {
+                const success = key === 'next';
+                // 旧方案的失败“结束”和“报错停止”都按失败退出。
+                const value = !success && s[key] === 'end' ? 'fail' : String(s[key]);
+                return select(success ? '成功跳转' : '失败跳转', success ? successOptions : failureOptions, value,
                     v => { s[key] = Number(v) || v; });
             }
-            const failure = link('failure', ['fail', '报错停止']);
+            const failure = link('failure');
             failure.disabled = timeout.disabled;
             const n = s.save.length + s.fill.length + Number(!!s.counter) + Number(!!s.check) + Number(!!s.expect);
             const toggle = button('字段' + (n ? ' ' + n : ''), () => { expanded = expanded === i ? -1 : i; render(); });
@@ -204,7 +221,7 @@ window.createFlowSteps = ({ library, changed, status }) => {
             remove.title = '删除此步';
             const tools = node('div');
             tools.append(toggle, remove);
-            row.append(node('strong', String(i + 1)), action, template, delay, timeout, link('next', ['next', '下一步']), failure, tools);
+            row.append(node('strong', String(i + 1)), action, template, delay, timeout, link('next'), failure, tools);
             fragment.append(row);
             if (expanded === i) fragment.append(advanced(s, profile));
         });

@@ -154,3 +154,27 @@ test('ASCII 高位字节不可打印，UTF-8 无效序列以替换符显示', ()
     expect(decodeHex('41ff00807e', 'ascii')).toBe('A...~');
     expect(decodeHex('ff410a', 'utf8')).toBe('�A.');
 });
+
+describe('批量收发日志', () => {
+    const { createPacketLog } = require('./packet-log');
+    const { setImmediate: tick } = require('node:timers/promises');
+    test('250 条连续收发只分派四次，事件和原始字节有序且不重复', async () => {
+        const batches = [];
+        const log = createPacketLog(rows => batches.push(rows));
+        const rows = Array.from({ length: 250 }, (_, i) => ({ time: i, type: i % 2 ? 'recv' : 'sent', rawHex: 'aa' }));
+        rows.forEach(log.append);
+        await tick();
+        expect(batches.map(b => b.length)).toEqual([64, 64, 64, 58]);
+        expect(batches.flat()).toEqual(rows);
+    });
+    test('大包提前刷新，清空和窗口重载会撤销旧回调', async () => {
+        const batches = [];
+        const log = createPacketLog(rows => batches.push(rows));
+        log.append({ rawHex: 'ff'.repeat(65536) });
+        expect(batches).toHaveLength(1);
+        log.append({ rawHex: '00' });
+        log.clear();
+        await tick();
+        expect(batches).toHaveLength(1);
+    });
+});

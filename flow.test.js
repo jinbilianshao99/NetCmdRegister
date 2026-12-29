@@ -158,7 +158,7 @@ describe('多步流程交互', () => {
         r.rx('A5 08 02 90 12 34 B4 5A');
         await r.waitFor(2);
         expect(r.events.some(e => /等待超时.*序号/.test(e.message))).toBe(true);
-        expect(r.last().result).toBe('completed');
+        expect(r.last()).toMatchObject({ result: 'warning', failures: 1 });
     });
     test('主动发送失败不会显示完成', async () => {
         const e = await new Promise(resolve => createFlow(single('send'), {
@@ -261,5 +261,70 @@ describe('同一批模板的简单操作与自定义步骤', () => {
         expect(() => R.compile(flow)).toThrow(/应答模板/);
         flow.batch = 'AA';
         expect(() => harness(flow)).toThrow(/批量验证/);
+    });
+});
+
+describe('回归 · 流程判定与方案预检', () => {
+    function pairResult(left, right) {
+        return new Promise(resolve => {
+            createPair(left, right, event => { if (event.result) resolve(event); }).start();
+        });
+    }
+    test('旧版失败分支选结束不能显示验证成功', async () => {
+        const client = R.examples('client');
+        Object.assign(client.steps[1], { failure: 'end', check: { field: '结果', value: '01' } });
+        const last = await pairResult(client, R.examples('server'));
+        expect(last).toMatchObject({ result: 'failed', number: 2 });
+        expect(last.message).toMatch(/预期 01，实际 00/);
+    });
+    test('跳转继续后保留异常次数、原始步骤和错误字段', async () => {
+        const client = R.examples('client');
+        const server = R.examples('server');
+        client.steps[0].check = { field: '通道号', value: 'FF FF' };
+        client.steps[0].failure = 2;
+        client.steps[1].fill = [{ field: '通道号', value: '12 34' }];
+        const last = await pairResult(client, server);
+        expect(last.result).toBe('warning');
+        expect(last.message).toMatch(/1 次异常.*第 1 步.*通道号/);
+    });
+    test('超时后终止时保留超时原因', async () => {
+        const flow = single('answer');
+        Object.assign(flow.steps[0], { timeout: 50, failure: 'end' });
+        const last = await new Promise(resolve => {
+            createFlow(flow, { port: 0, notify: e => { if (e.result) resolve(e); } }).start();
+        });
+        expect(last).toMatchObject({ result: 'failed', failures: 1, message: '等待超时' });
+    });
+    test('两个无限等待的被动对端立即提示', () => {
+        expect(() => createPair(R.examples('server'), R.examples('server'), () => {})).toThrow(/都在等待/);
+    });
+    test('批量方案错误引用、无效预期、超出条数均拒绝载入', () => {
+        const flow = R.examples('client');
+        flow.steps = [];
+        flow.services = ['通道申请'];
+        for (const batch of [data, start + ' => 00', Array(201).fill(start).join('\n')]) {
+            expect(() => R.compile({ ...flow, batch })).toThrow();
+        }
+        expect(R.compile({ ...flow, batch: start + ' => ' + channel }).steps).toHaveLength(0);
+    });
+    test('整帧预期必须匹配实际发送的静态回填字段', () => {
+        const flow = R.examples('client');
+        flow.steps = R.fromBatch(flow.profiles, start + ' => ' + channel);
+        flow.steps[0].fill[0].value = '02';
+        expect(() => R.compile(flow)).toThrow(/第 1 步.*预期响应.*序号/);
+        flow.steps[0].expect = 'A5 08 02 90 12 34 B4 5A';
+        expect(R.compile(flow).steps).toHaveLength(1);
+    });
+    test('动态回填保留到运行时比对，不拿初始值误判', () => {
+        const flow = R.examples('client');
+        flow.steps[1].expect = ack;
+        expect(R.compile(flow).steps).toHaveLength(2);
+        flow.steps[1].check.value = '05';
+        expect(() => R.compile(flow)).toThrow(/结果.*不一致/);
+    });
+    test('清空预期不能无声取消断言', () => {
+        const flow = R.examples('client');
+        flow.steps[1].expect = '';
+        expect(() => R.compile(flow)).toThrow(/预期为空/);
     });
 });

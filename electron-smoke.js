@@ -224,11 +224,38 @@ async function testWindow(win) {
     await exchange('aa000a00000001010155', 'aa000b0000000181008155');
     await evaluate("clickId('reply-mode'); clickId('disarm')");
     await until("document.getElementById('quick-stop').hidden");
+    // 故意保留另一组模板的未保存草稿。切换和取消不能覆盖当前选择。
+    await evaluate("setInput('scenario', 'AA BB CC')");
     // 站控示例。先离线核对响应，再使用同一套规则在线修改工程量、枚举和状态位。
     await evaluate("clickId('offline-mode'); example('station'); clickId('execute')");
     assert.equal(await evaluate("textOf('trial-summary')"), '4 通过 · 0 失败 · 0 未断言');
     assert.match(await evaluate("textOf('trial-results')"), /温度 -5.5 ℃.*电压 24.5 V.*工作模式 远程/);
+    const selectedCases = await evaluate("document.getElementById('scenario').value");
+    await evaluate("window.confirm = () => false; example('power'); window.confirm = () => true; void 0");
+    assert.match(await evaluate("textOf('studio-status')"), /已取消载入/);
+    assert.equal(await evaluate("document.getElementById('scenario').value"), selectedCases);
+    assert.match(await evaluate("document.querySelector('#rule-list input:checked').parentElement.textContent"), /遥测查询/);
+    // 200 步按页渲染，键盘进入下拉框时可选全部目标。
     await evaluate(`
+        const scenarioInput = document.getElementById('scenario');
+        setInput('scenario', Array(50).fill(scenarioInput.value).join('\\n'));
+        clickId('advanced');
+        clickId('flow-next');
+    `);
+    assert.equal(await evaluate("document.querySelectorAll('#flow-rows .flow-row').length"), 10);
+    assert.equal(await evaluate("document.querySelector('#flow-rows .flow-row strong').textContent"), '11');
+    assert.equal(await evaluate(`(() => {
+        const link = document.querySelector('#flow-rows [aria-label="成功跳转"]');
+        link.focus();
+        link.value = '200';
+        link.dispatchEvent(new Event('change'));
+        return link.length;
+    })()`), 202);
+    await evaluate("clickId('flow-prev'); clickId('flow-next')");
+    assert.equal(await evaluate(`document.querySelector('#flow-rows [aria-label="成功跳转"]').value`), '200');
+    await evaluate(`
+        clickId('advanced');
+        setInput('scenario', ${JSON.stringify(selectedCases)});
         clickId('advanced');
         document.querySelectorAll('#flow-rows .flow-row')[1].querySelector('button').click();
     `);

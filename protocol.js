@@ -51,16 +51,32 @@
         return out;
     }
 
+    const nibbles = new Int8Array(128).fill(-1);
+    for (let i = 0; i < 16; i++) {
+        const digit = i.toString(16);
+        nibbles[digit.charCodeAt(0)] = nibbles[digit.toUpperCase().charCodeAt(0)] = i;
+    }
+
     function parse(text) {
         if (typeof text !== 'string') throw new Error('请输入 HEX 字节');
-        const value = text.replace(/\s/g, '');
-        if (!value || value.length % 2 || !/^[a-f0-9]+$/i.test(value) || value.length > 8192) {
-            throw new Error('请输入完整 HEX 字节，最多 4096 字节');
+        const invalid = '请输入完整 HEX 字节，最多 4096 字节';
+        // 一次扫描完成空白处理、合法性检查和转换，避免逐字节切片。
+        const out = new Uint8Array(Math.min(4096, text.length >>> 1));
+        let high = -1;
+        let count = 0;
+        for (let i = 0; i < text.length; i++) {
+            const c = text.charCodeAt(i);
+            if (c === 32 || (c >= 9 && c <= 13)) continue;
+            if (c >= 128 && /\s/.test(text[i])) continue;
+            if (c >= 128 || nibbles[c] < 0 || count === 4096) throw new Error(invalid);
+            if (high < 0) high = nibbles[c];
+            else {
+                out[count++] = high * 16 + nibbles[c];
+                high = -1;
+            }
         }
-        const count = value.length >>> 1;
-        const out = new Uint8Array(count);
-        for (let i = 0; i < count; i++) out[i] = parseInt(value.slice(i * 2, i * 2 + 2), 16);
-        return out;
+        if (high >= 0 || !count) throw new Error(invalid);
+        return count === out.length ? out : out.subarray(0, count);
     }
 
     function integer(value, field) {
@@ -135,7 +151,15 @@
             }
         }
 
-        const checkBytes = (f, bytes) => integer(checksum(f.algorithm, bytes.subarray(f.start, f.end + 1)), f);
+        function checkValue(f, bytes) {
+            return checksum(f.algorithm, bytes.subarray(f.start, f.end + 1));
+        }
+        function validCheck(f, bytes, sum) {
+            if (f.size === 1) return bytes[f.offset] === sum;
+            return f.order === 'le'
+                ? bytes[f.offset] === (sum & 255) && bytes[f.offset + 1] === (sum >>> 8)
+                : bytes[f.offset] === (sum >>> 8) && bytes[f.offset + 1] === (sum & 255);
+        }
         function build(input, overrides = []) {
             const bytes = base.slice();
             for (const f of copies) {
@@ -143,7 +167,15 @@
                 bytes.set(input.subarray(f.sourceOffset, f.sourceOffset + f.size), f.offset);
             }
             for (const { offset, value } of overrides) bytes.set(value, offset);
-            for (const f of checks) bytes.set(checkBytes(f, bytes), f.offset);
+            for (const f of checks) {
+                const sum = checkValue(f, bytes);
+                if (f.size === 1) bytes[f.offset] = sum;
+                else {
+                    const le = f.order === 'le';
+                    bytes[f.offset] = le ? sum : sum >>> 8;
+                    bytes[f.offset + 1] = le ? sum >>> 8 : sum;
+                }
+            }
             return bytes;
         }
 
@@ -160,29 +192,32 @@
             }
             for (let k = 0; k < checks.length; k++) {
                 const f = checks[k];
-                const sum = checksum(f.algorithm, bytes.subarray(f.start, f.end + 1));
-                if (f.size === 1) {
-                    if (bytes[f.offset] !== sum) return false;
-                } else if (f.order === 'le') {
-                    if (bytes[f.offset] !== (sum & 0xff) || bytes[f.offset + 1] !== (sum >>> 8)) return false;
-                } else if (bytes[f.offset] !== (sum >>> 8) || bytes[f.offset + 1] !== (sum & 0xff)) {
-                    return false;
-                }
+                if (!validCheck(f, bytes, checkValue(f, bytes))) return false;
             }
             return true;
         }
 
-        // 数据项按宽度提取。回填字段在提供对应请求时额外比对。
-        function mismatch(bytes, input) {
+        // 成功路径按偏移比较。仅在失败时切片和格式化诊断文本。
+        const inspected = fields.filter(f => f.kind !== 'data');
+        function mismatch(bytes, input, unknownSources) {
             if (bytes.length !== size) return `帧长应为 ${size} B，实际 ${bytes.length} B`;
-            for (const f of fields) {
-                if (f.kind === 'data' || (f.kind === 'copy' && !input)) continue;
-                let expected = base.subarray(f.offset, f.offset + f.size);
-                if (f.kind === 'check') expected = checkBytes(f, bytes);
-                if (f.kind === 'copy') expected = input.subarray(f.sourceOffset, f.sourceOffset + f.size);
-                if (expected.some((b, i) => b !== bytes[f.offset + i])) {
-                    return `${f.name} 不匹配，期望 ${hex(expected)}，实际 ${hex(bytes.subarray(f.offset, f.offset + f.size))}`;
+            for (const f of inspected) {
+                let expected;
+                if (f.kind === 'check') {
+                    const sum = checkValue(f, bytes);
+                    if (validCheck(f, bytes, sum)) continue;
+                    expected = integer(sum, f);
+                } else {
+                    const copy = f.kind === 'copy';
+                    if (copy && (!input || unknownSources?.has(f.source))) continue;
+                    const source = copy ? input : base;
+                    const offset = copy ? f.sourceOffset : f.offset;
+                    let i = 0;
+                    while (i < f.size && source[offset + i] === bytes[f.offset + i]) i++;
+                    if (i === f.size) continue;
+                    expected = source.subarray(offset, offset + f.size);
                 }
+                return `${f.name} 不匹配，期望 ${hex(expected)}，实际 ${hex(bytes.subarray(f.offset, f.offset + f.size))}`;
             }
             return '';
         }
@@ -325,10 +360,10 @@
             if (summaries) result.summary = summarize(rule.response, reply);
             return result;
         }
-        // 角色步骤明确指定模板。与后台应答共享同一份设备状态和循环保护。
+        // 步骤指定模板，与后台应答共享设备状态及循环保护。
         if (services) respond.forRule = (name, bytes, overrides) => {
             const rule = byName.get(name);
-            if (!rule?.request.matches(bytes)) throw new Error('请求与角色模板不符');
+            if (!rule?.request.matches(bytes)) throw new Error('请求与步骤模板不符');
             return buildReply(rule, bytes, null, overrides);
         };
         respond.hasState = schema.size > 0;
@@ -458,9 +493,12 @@
     // 实测必须先校验整组请求，避免发出前几条控制指令后才发现后续用例有误。
     function planTrial(profiles, text) {
         if (!Array.isArray(profiles) || !profiles.length || profiles.length > 32) throw new Error('请勾选 1 至 32 条规则');
+        return planCompiled(profiles.map(compile), text);
+    }
+
+    function planCompiled(templates, text) {
         const rules = new Map();
-        for (const profile of profiles) {
-            const rule = compile(profile);
+        for (const rule of templates) {
             const size = rule.request.size;
             if (!rules.has(size)) rules.set(size, []);
             rules.get(size).push(rule);
@@ -657,7 +695,7 @@
     }
 
     const api = { fieldValue, encodeField, describeField, encodeValue, displayValue, loadLibrary, algorithms, checksum, hex, parse, compileFrame, compile, responder, example, stateExamples, stationExamples, runScenario,
-        compiledResponder, fieldChecks, planTrial, validatePeer, validateTrialOptions, generateRequests, summarize, difference, fieldDifference };
+        compiledResponder, fieldChecks, planTrial, planCompiled, validatePeer, validateTrialOptions, generateRequests, summarize, difference, fieldDifference };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.Protocol = api;
 })();

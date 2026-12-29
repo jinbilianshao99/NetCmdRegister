@@ -16,16 +16,36 @@ function benchmark(protocol) {
     });
     const route = protocol.responder(profiles);
     const packet = protocol.compile(profiles[0]).request.build();
-    return () => {
-        const start = performance.now();
-        for (let i = 0; i < 1000; i++) assert.equal(route(packet).reply[0], 0);
-        return Math.round(performance.now() - start);
+    const raw = protocol.hex(packet);
+    const { request, response } = protocol.compile(protocol.stationExamples()[0]);
+    const query = request.build();
+    const reply = response.build(query);
+    return {
+        '解析 1027 字节 HEX × 2000': () => {
+            for (let i = 0; i < 2000; i++) assert.equal(protocol.parse(raw).length, packet.length);
+        },
+        '核对 20 字节响应 × 50000': () => {
+            for (let i = 0; i < 50000; i++) assert.equal(response.mismatch(reply, query), '');
+        },
+        '匹配 16 条同长规则 × 5000': () => {
+            for (let i = 0; i < 5000; i++) assert.equal(route(packet).reply[0], 0);
+        }
     };
 }
 
 const runs = [benchmark(require('./protocol'))];
 if (process.argv[2]) runs.unshift(benchmark(require(path.resolve(process.argv[2]))));
-runs.forEach(run => run());
-const results = Array.from({ length: 5 }, () => runs.map(run => run()));
-console.log('每轮耗时 (ms)', results);
-console.log('中位数 (ms)', runs.map((_, i) => results.map(row => row[i]).sort((a, b) => a - b)[2]));
+console.log('中位耗时 ms', runs.length > 1 ? '基线 / 当前' : '当前');
+for (const name of Object.keys(runs[0])) {
+    const results = runs.map(() => []);
+    runs.forEach(run => run[name]());
+    for (let round = 0; round < 7; round++) {
+        for (let j = 0; j < runs.length; j++) {
+            const index = (j + round) % runs.length;
+            const start = performance.now();
+            runs[index][name]();
+            results[index].push(performance.now() - start);
+        }
+    }
+    console.log(name, results.map(times => times.sort((a, b) => a - b)[3].toFixed(2)).join(' / '));
+}

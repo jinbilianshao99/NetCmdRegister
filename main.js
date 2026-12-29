@@ -20,6 +20,7 @@ const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
 const { createFlow, createPair } = require('./udp-flow');
+const { createPacketLog } = require('./packet-log');
 const { runTrial } = require('./udp-trial');
 const { isValidHexPayload } = require('./utils');
 
@@ -58,10 +59,15 @@ const createWindow = () => {
     win.loadFile(entry);
 
     // UDP 原路应答发往客户端的临时端口，主动上报则通常发往单独的监听端口。
+    const packets = createPacketLog(rows => {
+        if (!win.isDestroyed()) win.webContents.send('packet-log', rows);
+    });
+    win.webContents.on('did-start-loading', packets.clear);
+    win.webContents.on('render-process-gone', packets.clear);
     const receive = (protocol, msg, address, localPort) => {
         if (win.isDestroyed()) return;
-        win.webContents.send('recv-message', {
-            protocol, address, localPort, time: Date.now(), rawHex: msg.toString('hex')
+        packets.append({
+            type: 'recv', protocol, address, localPort, time: Date.now(), rawHex: msg.toString('hex')
         });
     };
     let trial = null;
@@ -110,7 +116,10 @@ const createWindow = () => {
         const notify = info => {
             if (simulation?.session !== session) return;
             if (info.service) return win.webContents.send('log-message', info.message, 'error');
-            if (info.result) simulation = null;
+            if (info.result) {
+                packets.flush();
+                simulation = null;
+            }
             if (!win.isDestroyed()) win.webContents.send('flow-progress', { ...info, session });
         };
         if (config?.pair) {
@@ -131,10 +140,10 @@ const createWindow = () => {
         const engine = createFlow(flow, {
             port: peerPort,
             send: (bytes, port, name, done) => {
-                const data = Buffer.from(bytes);
+                const data = Buffer.from(bytes.buffer, bytes.byteOffset, bytes.byteLength);
                 socket.send(data, port, peer, err => {
-                    if (!err && !win.isDestroyed()) win.webContents.send('auto-reply', {
-                        protocol: 'UDP', address: peer + ':' + port, localPort: config.port, time: Date.now(),
+                    if (!err && !win.isDestroyed()) packets.append({
+                        type: 'sent', protocol: 'UDP', address: peer + ':' + port, localPort: config.port, time: Date.now(),
                         name: (standalone ? '自动应答 · ' : '流程 · ') + name, rawHex: data.toString('hex')
                     });
                     done(err);
@@ -390,6 +399,7 @@ const createWindow = () => {
     });
 
     win.once('closed', () => {
+        packets.clear();
         stopTrial();
         stopSimulation();
         for (const socket of tcpClients.values()) socket.destroy();

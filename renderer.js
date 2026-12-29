@@ -643,8 +643,9 @@ deleteSelectedBtn.addEventListener('click', () => {
 if (window.electronAPI) {
     window.electronAPI.onLogMessage((msg, type) => addLog(msg, type));
     window.electronAPI.onServerStatus((status) => updateServerStatusUI(status.running, status.port));
-    window.electronAPI.onAutoReply(data => recordLog({ ...data, type: 'sent' }));
-    window.electronAPI.onRecvMessage(data => recordLog({ ...data, type: 'recv' }));
+    window.electronAPI.onPacketLog(rows => {
+        for (const row of rows) recordLog(row);
+    });
 } else {
     addLog('当前环境无 Electron 桥接（纯浏览器模式），网络功能不可用。', 'error');
 }

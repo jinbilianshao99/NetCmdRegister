@@ -142,6 +142,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (flow.steps.length && modified && !confirm('放弃当前未导出的步骤修改？')) return false;
         const names = flow.services.length ? flow.services : flow.profiles.map(p => p.name);
         const aliases = install(flow.profiles, names, flow.batch);
+        if (!aliases) return false;
         if (flow.steps.length) {
             for (const s of flow.steps) s.template = aliases.get(s.template);
             edit(flow.steps, flow.name, !!flow.services.length);
@@ -159,7 +160,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         $('flow-example').value = '';
         try {
             if (['power','station'].includes(type)) {
-                example(type);
+                if (!example(type)) return;
                 basic();
                 status('示例已载入，点「开始验证」可检查四条请求。');
             } else if (type) {
@@ -177,7 +178,10 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
     action('flow-export', async () => {
         const flow = bundle();
         const result = await api.exportFlow(JSON.stringify(flow, null, 2));
-        if (result.success) { modified = false; status('已导出方案及关联模板，未包含网络端点'); }
+        if (result.success) {
+            if (flow.steps.length) modified = false;
+            status('已导出方案及关联模板，未包含网络端点');
+        }
         else if (!result.canceled) throw new Error(result.error);
     });
     partner.onchange = async () => {
@@ -196,7 +200,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (partner.value === 'imported') return other;
         if (partner.value === 'file') throw new Error('请等待导入完成');
         if (partner.value !== 'auto') return F.examples(partner.value);
-        if (!flow.steps.some(s => F.active(s.action))) throw new Error('本端等待接收，请载入会主动发送的对端方案');
+        if (!F.active(flow.steps[0].action)) throw new Error('第一步需要接收，请选择会主动发送的对端方案');
         return { ...F.create('自动应答'), profiles: flow.profiles, services: flow.profiles.map(p => p.name) };
     }
 
@@ -226,8 +230,8 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (trace.childElementCount > 100) trace.firstChild.remove();
         if (info.result) {
             activated(null);
-            log(label, info.result === 'failed' ? 'error' : 'info');
-            status(label, info.result === 'failed');
+            log(label, info.result === 'completed' ? 'info' : 'error');
+            status(label, info.result !== 'completed');
         }
         if (!scrollQueued && $('studio').open) {
             scrollQueued = true;

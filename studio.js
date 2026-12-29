@@ -452,7 +452,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     });
 
     const chosen = () => saved.filter(p => selected.has(p.name));
-    const caseKey = () => 'netCmdCases.' + JSON.stringify([...selected].sort());
+    const caseKey = (names = selected) => 'netCmdCases.' + JSON.stringify([...names].sort());
     const caseDrafts = new Map();
     function restoreCases() {
         $('rule-count').textContent = '已选 ' + selected.size + ' 项';
@@ -499,10 +499,24 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             aliases.set(base, profile.name);
             if (!next.some(p => p.name === profile.name)) next.push(profile);
         }
+        const incoming = names.map(name => aliases.get(name));
+        const key = caseKey(incoming);
+        const existing = caseDrafts.get(key) ?? localStorage.getItem(key);
+        if (text !== undefined && existing && existing !== text &&
+            !confirm('用载入的序列替换当前内容？已保存的序列不会改变。')) {
+            status('已取消载入，模板和请求序列未改变');
+            return null;
+        }
+        const previous = [...selected];
         selected.clear();
-        for (const name of names) selected.add(aliases.get(name));
-        persist(next);
-        if (text !== undefined && (!$('scenario').value || $('scenario').value === text || confirm('用载入的序列替换当前内容？已保存的序列不会改变。'))) {
+        for (const name of incoming) selected.add(name);
+        try { persist(next); }
+        catch (err) {
+            selected.clear();
+            for (const name of previous) selected.add(name);
+            throw err;
+        }
+        if (text !== undefined) {
             $('scenario').value = text;
             $('scenario').oninput();
         }
@@ -511,7 +525,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     function example(type) {
         const station = type === 'station';
         const profiles = station ? P.stationExamples() : P.stateExamples();
-        install(profiles, profiles.map(p => p.name), station ? stationCases : demoText);
+        return install(profiles, profiles.map(p => p.name), station ? stationCases : demoText);
     }
     const devices = window.createDevicePanel({ api, action, status, log });
     const trial = window.createTrialPanel({ api, action, status, log, recordLog, target, port, chosen });

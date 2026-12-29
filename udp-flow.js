@@ -55,8 +55,10 @@ function createFlow(flow, { port, send, notify }) {
     let received = 0;
     let pending = 0;
     let finishing = false;
+    let failures = 0;
+    let lastFailure = '';
     const event = (message, result = '', step = number) => notify({
-        message, result, number: step, port, sent, received, time: Date.now()
+        message, result, number: step, port, sent, received, failures, time: Date.now()
     });
     const preview = bytes => P.hex(bytes.subarray(0, 80)) + (bytes.length > 80 ? ' …' : '');
     function stop() {
@@ -69,6 +71,17 @@ function createFlow(flow, { port, send, notify }) {
         event(message, result);
     }
     const fail = err => finish(err.message, 'failed');
+    function complete() {
+        if (failures) return finish('流程结束 · 经历 ' + failures + ' 次异常 · ' + lastFailure, 'warning');
+        finish('流程完成', 'completed');
+    }
+    // 失败分支决定接下来执行什么，不能抹掉本次失败的判定。
+    function rejectStep(message) {
+        failures++;
+        lastFailure = '第 ' + number + ' 步 · ' + message;
+        if (current.failure === 'end' || current.failure === 'fail') return finish(message, 'failed');
+        advance(current.failure, message);
+    }
     function transmit(bytes, name, background = false) {
         const step = number;
         if (!port) throw new Error('尚未收到首个匹配报文，无法确定对端端口');
@@ -79,17 +92,16 @@ function createFlow(flow, { port, send, notify }) {
             sent++;
             pending--;
             if (!background) event('发 · ' + name + ' · ' + preview(bytes), '', step);
-            if (finishing && !pending) finish('流程完成', 'completed');
+            if (finishing && !pending) complete();
         });
     }
     function advance(target, message) {
         clearTimeout(timer);
         waiting = false;
-        if (target === 'fail') return finish(message, 'failed');
         event(message);
         if (target === 'end') {
             finishing = true;
-            if (!pending) finish('流程完成', 'completed');
+            if (!pending) complete();
             return;
         }
         enter(target);
@@ -97,7 +109,7 @@ function createFlow(flow, { port, send, notify }) {
     function expire() {
         if (stopped || !waiting) return;
         const detail = ignored ? `，忽略 ${ignored} 帧，最近一次 · ${lastIssue}` : '';
-        advance(current.failure, '等待超时' + detail);
+        rejectStep('等待超时' + detail);
     }
     function wait() {
         waiting = true;
@@ -160,12 +172,12 @@ function createFlow(flow, { port, send, notify }) {
                 event('收 · ' + rule.name + ' · ' + preview(bytes));
                 const difference = current.checks ? P.fieldDifference(current.checks, bytes)
                     : current.expected && P.difference(current.expected, bytes, rx);
-                if (difference) return advance(current.failure, difference);
+                if (difference) return rejectStep(difference);
                 if (check) {
                     const { field, key } = check;
                     const actual = P.hex(bytes.subarray(field.offset, field.offset + field.size));
                     const expected = key ? P.hex(values.get(key)) : check.value;
-                    if (actual !== expected) return advance(current.failure, field.name + ' 不符 · 预期 ' + expected + '，实际 ' + actual);
+                    if (actual !== expected) return rejectStep(field.name + ' 不符 · 预期 ' + expected + '，实际 ' + actual);
                 }
                 if (!port) port = source;
                 received++;
@@ -202,7 +214,10 @@ function createPair(left, right, notify) {
     const peers = [left, right];
     const queue = new Set();
     const closed = peers.map(flow => !flow.steps.length);
-    if (closed.every(Boolean)) throw new Error('双方都只有自动应答，请添加主动发送步骤');
+    if (peers.every(flow => !flow.steps.length || (!R.active(flow.steps[0].action) && flow.steps[0].timeout === 0))) {
+        throw new Error('双方都在等待接收，请选择会主动发送的对端');
+    }
+    const warnings = [];
     const counts = [{ sent: 0, received: 0 }, { sent: 0, received: 0 }];
     let timer;
     let stopped = false;
@@ -229,7 +244,11 @@ function createPair(left, right, notify) {
                 if (!info.result && /^(发|收) · /.test(info.message)) return;
                 closed[i] = !!info.result;
                 if (info.result === 'failed') return event(name + ' · ' + info.message, info.number, 'failed');
-                if (closed.every(Boolean)) return event('验证完成 · 共 ' + frames + ' 帧', null, 'completed');
+                if (info.result === 'warning') warnings.push(name + ' · ' + info.message);
+                if (closed.every(Boolean)) {
+                    if (warnings.length) return event(warnings.join(' / '), null, 'warning');
+                    return event('验证完成 · 共 ' + frames + ' 帧', null, 'completed');
+                }
                 event(name + ' · ' + info.message + (info.result ? '，等待另一方结束' : ''), info.number);
             },
             send: (bytes, port, template, done) => {
