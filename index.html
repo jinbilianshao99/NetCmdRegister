@@ -534,16 +534,22 @@
         </div>
     </dialog>
 
-    <script src="field-values.js"></script>
-    <script src="protocol.js"></script>
-    <script src="field-editor.js"></script>
-    <script src="device-panel.js"></script>
-    <script src="trial-panel.js"></script>
-    <script src="flow-model.js"></script>
-    <script src="flow-steps.js"></script>
-    <script src="flow-panel.js"></script>
-    <script src="studio.js"></script>
-    <script src="utils.js"></script>
-    <script src="renderer.js"></script>
+    <dialog id="confirm-action" aria-labelledby="confirm-title" aria-describedby="confirm-message">
+        <form method="dialog">
+            <div class="confirmation-head">
+                <h2 id="confirm-title"></h2>
+                <button id="confirm-close" class="btn btn-icon" value="cancel" aria-label="关闭">×</button>
+            </div>
+            <p id="confirm-message"></p>
+            <div class="confirmation-actions">
+                <button id="confirm-cancel" class="btn" value="cancel" autofocus>取消</button>
+                <button id="confirm-alternate" class="btn" value="alternate" hidden></button>
+                <button id="confirm-ok" class="btn btn-primary" value="ok">确定</button>
+            </div>
+        </form>
+    </dialog>
+
+    <script defer src="utils.js"></script>
+    <script defer src="renderer.js"></script>
 </body>
 </html>

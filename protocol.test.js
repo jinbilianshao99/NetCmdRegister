@@ -190,6 +190,7 @@ describe('模板库恢复及快速匹配', () => {
         const valid = P.stateExamples();
         expect(P.loadLibrary(JSON.stringify([valid[0], invalid, valid[1]]))).toEqual({ valid, skipped: 1 });
         expect(P.loadLibrary('{')).toEqual({ valid: [], skipped: 1 });
+        expect(P.loadLibrary(JSON.stringify([valid[0], valid[0], valid[1]]))).toEqual({ valid, skipped: 1 });
         expect(P.loadLibrary(null)).toEqual({ valid: [], skipped: 0 });
     });
 

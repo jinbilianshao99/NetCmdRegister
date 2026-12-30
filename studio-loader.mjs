@@ -1,0 +1,10 @@
+// 首次打开模拟台时加载，模块只执行一次。按依赖顺序注册现有的浏览器接口。
+import './field-values.js';
+import './protocol.js';
+import './field-editor.js';
+import './device-panel.js';
+import './trial-panel.js';
+import './flow-model.js';
+import './flow-steps.js';
+import './flow-panel.js';
+import './studio.js';

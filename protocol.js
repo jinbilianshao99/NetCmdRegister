@@ -677,6 +677,7 @@
 
     function loadLibrary(raw) {
         const valid = [];
+        const names = new Set();
         let skipped = 0;
         try {
             const all = JSON.parse(raw ?? '[]');
@@ -684,6 +685,8 @@
             for (const profile of all) {
                 try {
                     compile(profile);
+                    if (names.has(profile.name)) { skipped++; continue; }
+                    names.add(profile.name);
                     valid.push(profile);
                 } catch {
                     skipped++;

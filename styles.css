@@ -818,7 +818,8 @@ textarea {
 .cmd-list {
     display: flex;
     flex-direction: column;
-    gap: 6px;
+    gap: var(--row-gap, 6px);
+    overflow-anchor: none;
     min-height: 206px;
     max-height: 310px;
     overflow-y: auto;
@@ -837,6 +838,8 @@ textarea {
 }
 
 .cmd-item {
+    height: var(--row-height, 60px);
+    flex: none;
     display: flex;
     align-items: center;
     justify-content: space-between;
@@ -1243,6 +1246,31 @@ textarea {
     color: #ffffff;
 }
 
+#confirm-action {
+    width: min(430px, 92vw);
+    border: 1px solid var(--border-subtle);
+    border-radius: var(--radius-xl);
+    margin: auto;
+    padding: 20px;
+    color: var(--text-primary);
+    background: var(--bg-surface);
+    box-shadow: var(--shadow-dialog);
+}
+#confirm-action::backdrop { background: rgba(15, 23, 42, 0.5); }
+.confirmation-head, .confirmation-actions { display: flex; align-items: center; gap: 10px; }
+.confirmation-head { justify-content: space-between; }
+.confirmation-actions { justify-content: flex-end; flex-wrap: wrap; }
+#confirm-title { font-size: 17px; }
+#confirm-close { font-size: 20px; }
+#confirm-message {
+    white-space: pre-line;
+    overflow-wrap: anywhere;
+    line-height: 1.7;
+    margin: 14px 0 22px;
+    max-height: 50vh;
+    overflow: auto;
+}
+
 #studio {
     width: min(1160px, 95vw);
     max-width: 95vw;
@@ -1265,7 +1293,6 @@ textarea {
 
 #studio::backdrop {
     background: rgba(15, 23, 42, 0.56);
-    backdrop-filter: blur(4px);
 }
 
 #studio header,
@@ -1826,7 +1853,6 @@ textarea {
 
 #field-settings::backdrop {
     background: rgba(15, 23, 42, 0.54);
-    backdrop-filter: blur(4px);
 }
 
 #field-settings h2 {

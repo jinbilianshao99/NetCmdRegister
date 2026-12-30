@@ -38,7 +38,9 @@ window.createFlowSteps = ({ library, changed, status }) => {
             el.add(new window.Option(selected?.[1] ?? '缺失 · ' + value, value));
             el.onpointerdown = el.onfocus = populate;
         } else populate();
-        el.onchange = () => { changed(); update(el.value); };
+        el.onchange = async () => {
+            if (await update(el.value) !== false) changed();
+        };
         return el;
     }
     function input(title, obj, key, number = false) {
@@ -187,8 +189,12 @@ window.createFlowSteps = ({ library, changed, status }) => {
             const profile = profiles.find(p => p.name === s.template);
             const action = select('本端动作', Object.entries(R.actions), s.action, value => reset(s.template, value));
             const template = select('协议模板', profileOptions, s.template, value => reset(value, s.action));
-            function reset(name, type) {
-                if ((s.save.length || s.fill.length || s.counter || s.check || s.expect) && !confirm('更换动作或模板会清除此步的字段配置，继续吗？')) return render();
+            async function reset(name, type) {
+                if ((s.save.length || s.fill.length || s.counter || s.check || s.expect) && !await window.confirmAction('更换动作或模板会清除此步的字段配置，继续吗？')) {
+                    action.value = s.action;
+                    template.value = s.template;
+                    return false;
+                }
                 steps[i] = { ...R.step(name, type), next: s.next, failure: s.failure,
                     delay: R.active(type) ? s.delay : 0, timeout: type === 'ask' && !s.timeout ? 3000 : s.timeout };
                 render();
@@ -209,9 +215,9 @@ window.createFlowSteps = ({ library, changed, status }) => {
             const n = s.save.length + s.fill.length + Number(!!s.counter) + Number(!!s.check) + Number(!!s.expect);
             const toggle = button('字段' + (n ? ' ' + n : ''), () => { expanded = expanded === i ? -1 : i; render(); });
             toggle.setAttribute('aria-expanded', expanded === i);
-            const remove = button('×', () => {
+            const remove = button('×', async () => {
                 if (steps.some((r, j) => i !== j && [r.next, r.failure].includes(i + 1))) return status('请先修改指向此步的跳转', true);
-                if (!confirm('删除第 ' + (i + 1) + ' 步？')) return;
+                if (!await window.confirmAction('删除第 ' + (i + 1) + ' 步？')) return;
                 steps.splice(i, 1);
                 for (const r of steps) for (const k of ['next', 'failure']) if (r[k] > i + 1) r[k]--;
                 expanded = -1;

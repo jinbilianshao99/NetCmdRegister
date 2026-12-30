@@ -119,8 +119,8 @@ window.createDevicePanel = ({ api, action, status, log }) => {
     action('apply-state', () => update('edit'));
     action('restore-state', () => update('edit', true));
     action('refresh-state', () => update());
-    action('reset-state', () => {
-        if (confirm('将运行中所有设备的变量恢复为模板初值？')) return update('reset');
+    action('reset-state', async () => {
+        if (await window.confirmAction('将运行中所有设备的变量恢复为模板初值？', { ok: '重置', danger: true })) return update('reset');
     });
     return { open, refresh: () => update() };
 };

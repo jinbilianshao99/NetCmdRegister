@@ -116,6 +116,7 @@ async function testWindow(win) {
         destPortInput.value = '${peer.address().port}';
         clickId('studio-open');
     `);
+    await until("document.getElementById('studio').open");
     assert.equal(await evaluate("textOf('frame-hex')"), 'AA 00 0A 00 00 00 01 01 01 55');
     const sent = once(peer, 'message');
     await evaluate("clickId('send-frame')");
@@ -170,7 +171,8 @@ async function testWindow(win) {
     assert.equal(packets.length, 1);
     // 同一地址设置后再查询，另一地址保持初值。离线批测与在线状态隔离。
     assert.equal(await evaluate("textOf('app-version')"), 'v' + require('./package.json').version);
-    await evaluate("clickId('studio-open'); clickId('offline-mode'); example('power'); clickId('execute')");
+    await evaluate("clickId('studio-open'); clickId('offline-mode'); example('power')");
+    await evaluate("clickId('execute')");
     assert.equal(await evaluate("textOf('trial-summary')"), '4 通过 · 0 失败 · 0 未断言');
     await evaluate("clickId('save-scenario'); clickId('advanced')");
     assert.equal(await evaluate("document.querySelectorAll('#flow-rows .flow-row').length"), 4);
@@ -219,7 +221,7 @@ async function testWindow(win) {
     await evaluate("clickId('restore-state')");
     await until("textOf('studio-status').includes('手动恢复')");
     await exchange('aa000a00000002010155', 'aa000b0000000281008155');
-    await evaluate("window.confirm = () => true; clickId('reset-state')");
+    await evaluate("window.confirmAction = () => true; clickId('reset-state')");
     await until("textOf('studio-status').includes('全部设备状态已恢复')");
     await exchange('aa000a00000001010155', 'aa000b0000000181008155');
     await evaluate("clickId('reply-mode'); clickId('disarm')");
@@ -227,11 +229,12 @@ async function testWindow(win) {
     // 故意保留另一组模板的未保存草稿。切换和取消不能覆盖当前选择。
     await evaluate("setInput('scenario', 'AA BB CC')");
     // 站控示例。先离线核对响应，再使用同一套规则在线修改工程量、枚举和状态位。
-    await evaluate("clickId('offline-mode'); example('station'); clickId('execute')");
+    await evaluate("clickId('offline-mode'); example('station')");
+    await evaluate("clickId('execute')");
     assert.equal(await evaluate("textOf('trial-summary')"), '4 通过 · 0 失败 · 0 未断言');
     assert.match(await evaluate("textOf('trial-results')"), /温度 -5.5 ℃.*电压 24.5 V.*工作模式 远程/);
     const selectedCases = await evaluate("document.getElementById('scenario').value");
-    await evaluate("window.confirm = () => false; example('power'); window.confirm = () => true; void 0");
+    await evaluate("window.confirmAction = () => false; example('power'); window.confirmAction = () => true; void 0");
     assert.match(await evaluate("textOf('studio-status')"), /已取消载入/);
     assert.equal(await evaluate("document.getElementById('scenario').value"), selectedCases);
     assert.match(await evaluate("document.querySelector('#rule-list input:checked').parentElement.textContent"), /遥测查询/);
@@ -240,6 +243,8 @@ async function testWindow(win) {
         const scenarioInput = document.getElementById('scenario');
         setInput('scenario', Array(50).fill(scenarioInput.value).join('\\n'));
         clickId('advanced');
+    `);
+    await evaluate(`
         clickId('flow-next');
     `);
     assert.equal(await evaluate("document.querySelectorAll('#flow-rows .flow-row').length"), 10);
@@ -257,6 +262,8 @@ async function testWindow(win) {
         clickId('advanced');
         setInput('scenario', ${JSON.stringify(selectedCases)});
         clickId('advanced');
+    `);
+    await evaluate(`
         document.querySelectorAll('#flow-rows .flow-row')[1].querySelector('button').click();
     `);
     assert.equal(await evaluate(`document.querySelector('#flow-rows [aria-label="工作模式 枚举"]').value`), '2');
@@ -266,7 +273,7 @@ async function testWindow(win) {
     const savedProfile = fs.readFileSync(filePath);
     const beforeCancel = packets.length;
     await evaluate(`
-        window.confirm = () => false;
+        window.confirmAction = () => false;
         clickId('trial-mode');
         setInput('trial-interval', '20');
         clickId('execute');
@@ -274,7 +281,7 @@ async function testWindow(win) {
     await delay(100);
     assert.equal(packets.length, beforeCancel);
     await evaluate(`
-        window.confirm = () => true;
+        window.confirmAction = () => true;
         clickId('trial-local');
         clickId('execute');
     `);
@@ -401,6 +408,8 @@ async function testWindow(win) {
         const library = document.getElementById('profile-list');
         library.value = '电源设置';
         library.dispatchEvent(new Event('change'));
+    `);
+    await evaluate(`
         clickId('state-mode');
     `);
     assert.equal(await evaluate("document.querySelector('.binding-row input').value"), '电源');
@@ -419,7 +428,8 @@ async function testWindow(win) {
     await evaluate("clickId('register-frame')");
     assert.equal(await evaluate('commandPayloadTextarea.value'), await evaluate("textOf('frame-hex')"));
     // 先在内存中配对，再用独立 UDP 对端分别扮演交互双方。
-    await evaluate("clickId('studio-open'); clickId('flow-mode'); example('client'); clickId('flow-export')");
+    await evaluate("clickId('studio-open'); clickId('flow-mode'); example('client')");
+    await evaluate("clickId('flow-export')");
     await until("textOf('studio-status').includes('已导出方案')");
     const flow = JSON.parse(fs.readFileSync(filePath));
     assert.equal(flow.profiles.length, 2);
@@ -437,7 +447,8 @@ async function testWindow(win) {
     await until("document.getElementById('flow-status').className === 'failed'");
     assert.match(await evaluate("textOf('flow-status')"), /第 2 步.*预期 01，实际 00/);
     assert.equal(beforePair, packets.length);
-    await evaluate("setInput('flow-example', 'server', 'change'); clickId('trial-mode'); setInput('trial-port','0'); clickId('execute')");
+    await evaluate("setInput('flow-example', 'server', 'change')");
+    await evaluate("clickId('trial-mode'); setInput('trial-port','0'); clickId('execute')");
     await until("!document.getElementById('running-bar').hidden");
     await exchange('a5060110115a', 'a50801901234b75a');
     await exchange('a509011112342a1c5a', 'a5090191123400b65a');
@@ -457,6 +468,8 @@ async function testWindow(win) {
     await until("document.getElementById('running-bar').hidden && textOf('flow-status').includes('流程完成')");
     await evaluate(`
         setInput('flow-example','pulse','change');
+    `);
+    await evaluate(`
         editValue('#flow-rows [aria-label="发送前等待"]', '500');
         clickId('execute');
     `);
@@ -483,6 +496,8 @@ async function testWindow(win) {
     await evaluate(`
         clickId('studio-open');
         example('power');
+    `);
+    await evaluate(`
         clickId('reply-mode');
         setInput('transport', 'TCP', 'change');
         setInput('flow-local', '${devicePort}');
@@ -517,6 +532,7 @@ async function testWindow(win) {
     probe.close();
     udp.close();
     tcp.close();
+    await require('./electron-ui').testEditor(win);
     win.close();
 }
 
@@ -524,7 +540,7 @@ const fail = err => {
     console.error(err);
     app.exit(1);
 };
-setTimeout(() => fail('Electron 测试超时'), 35000).unref();
+setTimeout(() => fail('Electron 测试超时'), 50000).unref();
 app.once('browser-window-created', (_, win) => {
     win.webContents.once('did-finish-load', () => testWindow(win).then(() => {
         console.log('UDP / TCP 回环、定时轮数、日志暂停、筛选、解码、导出、清空、协议组帧、UDP / TCP 自动应答与实测、设备状态、工程量、枚举、状态位、离线联调、报告导出、流程双向交互、离线对练与动态推送通过');

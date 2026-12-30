@@ -2,10 +2,6 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     const P = window.Protocol;
     const api = window.electronAPI;
     const $ = id => document.getElementById(id);
-    if (api?.version) {
-        $('app-version').textContent = 'v' + api.version;
-        document.title += ' v' + api.version;
-    }
     const storageKey = 'netCmdProtocolProfiles.v1';
     const types = { fixed: '固定值', data: '数据项', length: '自动长度', check: '校验' };
     let draft = P.example();
@@ -45,19 +41,21 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         status('本地协议模板无法读取：' + err.message, true);
     }
 
-    function simulateOnce(bytes) {
-        if (!draft.state) return P.compile(draft).response.build(bytes);
-        const result = P.responder([draft])(bytes);
+    function simulateOnce(bytes, rule = P.compile(draft)) {
+        if (!rule.state) return rule.response.build(bytes);
+        const result = P.compiledResponder([rule])(bytes);
         if (!result || result.error) throw new Error(result?.error || '请求与当前规则不匹配');
         return result.reply;
     }
 
     const current = () => {
-        const request = P.compileFrame(draft.request);
-        if (side === 'request') return { frame: request, bytes: request.build() };
-        if (draft.state) return { frame: P.compile(draft).response, bytes: simulateOnce(request.build()) };
-        const frame = P.compileFrame(draft.response, request);
-        return { frame, bytes: frame.build(request.build()) };
+        // 无状态时允许单独编辑请求。状态模板的请求、响应和绑定一次编译即可。
+        const rule = draft.state ? P.compile(draft) : undefined;
+        const request = rule?.request ?? P.compileFrame(draft.request);
+        const input = request.build();
+        if (side === 'request') return { frame: request, bytes: input, rule };
+        const frame = rule?.response ?? P.compileFrame(draft.response, request);
+        return { frame, bytes: rule ? simulateOnce(input, rule) : frame.build(input), input };
     };
 
     function preview() {
@@ -67,7 +65,6 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         const output = $('frame-hex');
         try {
             const { bytes, frame } = current();
-            if (draft.state) P.compile(draft);
             for (const [index, f] of frame.fields.entries()) {
                 if (['check', 'length'].includes(f.kind)) {
                     const cell = $('field-rows').rows[index].cells[5];
@@ -90,7 +87,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         let offset = 0;
         draft[side].forEach((f, i) => {
             const row = $('field-rows').rows[i];
-            row.cells[0].textContent = f.size > 1 ? offset + '–' + (offset + f.size - 1) : offset;
+            const text = f.size > 1 ? offset + '–' + (offset + f.size - 1) : String(offset);
+            if (row.cells[0].textContent !== text) row.cells[0].textContent = text;
             offset += f.size;
         });
     }
@@ -260,8 +258,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         else $('rule-list').textContent = '请先保存一份模板。';
     }
 
-    function load(profile, imported = false) {
-        if (dirty && !confirm('放弃当前未保存的修改？')) return;
+    async function load(profile, imported = false) {
+        if (dirty && !await window.confirmAction('放弃当前未保存的修改？')) return;
         setMode('edit');
         draft = window.structuredClone(profile);
         dirty = imported;
@@ -271,13 +269,15 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         renderFields();
     }
 
-    function persist(profiles) {
+    function persist(profiles, nextSelection) {
         if (damagedLibrary !== null) {
             localStorage.setItem(storageKey + '.backup.' + Date.now(), damagedLibrary);
             damagedLibrary = null;
         }
         localStorage.setItem(storageKey, JSON.stringify(profiles));
         saved = profiles;
+        selected.clear();
+        for (const name of nextSelection) selected.add(name);
         renderLibrary();
         restoreCases();
     }
@@ -294,24 +294,22 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         e.target.value = '';
     };
     action('sample', () => load(P.example(), true));
-    function saveProfile() {
+    async function saveProfile() {
         P.compile(draft);
         const index = saved.findIndex(p => p.name === draft.name);
-        if (index >= 0 && !confirm('覆盖已保存的模板「' + draft.name + '」？')) return;
+        if (index >= 0 && !await window.confirmAction('覆盖已保存的模板「' + draft.name + '」？')) return;
         const next = saved.slice();
         next[index < 0 ? next.length : index] = window.structuredClone(draft);
-        selected.add(draft.name);
-        persist(next);
+        persist(next, [...selected, draft.name]);
         dirty = false;
         status('已保存 ' + draft.name + (flow.running() ? '，重启模拟后生效' : ''));
         return true;
     }
     action('save-profile', saveProfile);
-    action('delete-profile', () => {
+    action('delete-profile', async () => {
         if (!saved.some(p => p.name === draft.name)) throw new Error('当前名称尚未保存');
-        if (!confirm('删除本地模板「' + draft.name + '」？当前草稿保留。')) return;
-        selected.delete(draft.name);
-        persist(saved.filter(p => p.name !== draft.name));
+        if (!await window.confirmAction('删除本地模板「' + draft.name + '」？当前草稿保留。', { title: '删除协议模板', ok: '删除', danger: true })) return;
+        persist(saved.filter(p => p.name !== draft.name), [...selected].filter(name => name !== draft.name));
         dirty = true;
         status('已删除本地模板，草稿保留' + (flow.running() ? '。已启用的规则仍在运行' : ''));
     });
@@ -325,7 +323,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         if (!result.success) return status(result.error);
         const profile = JSON.parse(result.data);
         P.compile(profile);
-        load(profile, true);
+        await load(profile, true);
     });
     action('show-request', () => { side = 'request'; renderFields(); });
     action('show-response', () => { side = 'response'; renderFields(); });
@@ -335,10 +333,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         changed(true);
         $('field-rows').lastElementChild.querySelector('input').focus();
     });
-    action('register-frame', () => {
+    action('register-frame', async () => {
         const label = draft.name + (side === 'request' ? ' · 请求' : ' · 响应');
-        register(label, P.hex(current().bytes));
+        const input = await register(label, P.hex(current().bytes));
         $('studio').close();
+        input.focus();
     });
     action('send-frame', async () => {
         const { ip, port } = target();
@@ -368,14 +367,14 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         const output = $('decode-result');
         output.textContent = '';
         const bytes = P.parse($('decode-input').value);
-        const { frame } = current();
-        const issue = frame.mismatch(bytes, side === 'response' ? P.compileFrame(draft.request).build() : undefined);
+        const { frame, input, rule } = current();
+        const issue = frame.mismatch(bytes, input);
         if (issue) throw new Error(issue);
         const parts = frame.fields.map(f => {
             const raw = P.hex(bytes.subarray(f.offset, f.offset + f.size));
             return f.name + ' = ' + (f.view ? P.describeField(raw, f.view) + '  [' + raw + ']' : raw);
         });
-        if (side === 'request') parts.push('模拟响应 → ' + P.hex(simulateOnce(bytes)));
+        if (side === 'request') parts.push('模拟响应 → ' + P.hex(simulateOnce(bytes, rule)));
         output.textContent = parts.join('\n');
         output.scrollIntoView({ block: 'nearest' });
         status('校验通过' + (side === 'response' ? '，取请求值字段按当前请求核对' : '，仅本地试算'));
@@ -486,7 +485,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         'EB 90 00 0D 00 01 00 03 10 24 C0 0D 0A => EB 90 00 14 00 01 00 03 90 FF C9 00 F5 02 00 03 B1 F9 0D 0A',
         'EB 90 00 0D 00 02 00 04 10 26 B4 0D 0A => EB 90 00 14 00 02 00 04 90 FF C9 00 F5 01 00 03 68 8D 0D 0A'
     ].join('\n');
-    function install(profiles, names, text) {
+    async function install(profiles, names, text) {
         const next = saved.slice();
         const aliases = new Map();
         for (const profile of profiles) {
@@ -503,19 +502,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         const key = caseKey(incoming);
         const existing = caseDrafts.get(key) ?? localStorage.getItem(key);
         if (text !== undefined && existing && existing !== text &&
-            !confirm('用载入的序列替换当前内容？已保存的序列不会改变。')) {
+            !await window.confirmAction('用载入的序列替换当前内容？已保存的序列不会改变。')) {
             status('已取消载入，模板和请求序列未改变');
             return null;
         }
-        const previous = [...selected];
-        selected.clear();
-        for (const name of incoming) selected.add(name);
-        try { persist(next); }
-        catch (err) {
-            selected.clear();
-            for (const name of previous) selected.add(name);
-            throw err;
-        }
+        persist(next, incoming);
         if (text !== undefined) {
             $('scenario').value = text;
             $('scenario').oninput();
@@ -546,10 +537,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     }
     action('edit-mode', () => setMode('edit'));
     action('flow-mode', () => setMode('flow'));
-    action('use-profile', () => {
+    action('use-profile', async () => {
         if (dirty || !saved.some(p => p.name === draft.name)) {
-            if (!saved.some(p => p.name === draft.name) && !confirm('将当前协议保存为「' + draft.name + '」并进入联调？')) return;
-            if (!saveProfile()) return;
+            if (!saved.some(p => p.name === draft.name) && !await window.confirmAction('将当前协议保存为「' + draft.name + '」并进入联调？')) return;
+            if (!await saveProfile()) return;
         }
         selected.clear();
         selected.add(draft.name);
@@ -558,14 +549,15 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         flow.basic();
         return setMode('flow');
     });
-    action('studio-open', () => {
+    const open = () => {
         const t = target();
         $('target-label').textContent = t.protocol.toUpperCase() + ' → ' + t.ip + ':' + t.port;
         if (!$('editor-panel').hidden) renderFields();
         $('studio').showModal();
         if (!$('flow-panel').hidden) return flow.open();
-    });
+    };
     action('studio-close', () => $('studio').close());
     renderLibrary();
     restoreCases();
+    return open;
 };

@@ -95,9 +95,9 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (profiles.length !== 1) throw new Error('请填写请求或点击「填入勾选的请求」核对发送顺序');
         return P.generateRequests(profiles[0], 1)[0];
     }
-    action('use-selection', () => {
+    action('use-selection', async () => {
         const text = templates().map(p => P.generateRequests(p, 1)[0]).join('\n');
-        if (scenario.value.trim() && !confirm('用勾选的模板初值替换当前请求序列？')) return;
+        if (scenario.value.trim() && !await window.confirmAction('用勾选的模板初值替换当前请求序列？')) return;
         scenario.value = text;
         scenario.oninput();
     });
@@ -113,11 +113,15 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         editor.show(steps);
         modified = false;
     }
-    advanced.onchange = () => {
+    advanced.onchange = async () => {
         try {
             if (advanced.checked) {
                 const rebuild = mode !== 'reply' && (scenario.value.trim() || chosen().length === 1);
-                if (rebuild && (!steps.length || confirm('用当前请求重新生成步骤？取消将继续上次的步骤。'))) {
+                const choice = rebuild && steps.length ? await window.confirmAction('用当前请求重新生成步骤？', {
+                    title: '自定义步骤', ok: '重新生成', alternate: '沿用原步骤'
+                }) : true;
+                if (!choice) { advanced.checked = false; return; }
+                if (rebuild && choice === true) {
                     const items = F.fromBatch(templates(), requests(), {
                         timeout: $('trial-timeout').valueAsNumber, interval: $('trial-interval').valueAsNumber, halt: $('trial-halt').checked
                     });
@@ -160,11 +164,11 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         F.compile(flow);
         return flow;
     }
-    function load(flow, peer = 'auto') {
+    async function load(flow, peer = 'auto') {
         F.compile(flow);
-        if (flow.steps.length && modified && !confirm('放弃当前未导出的步骤修改？')) return false;
+        if (flow.steps.length && modified && !await window.confirmAction('放弃当前未导出的步骤修改？')) return false;
         const names = flow.services.length ? flow.services : flow.profiles.map(p => p.name);
-        const aliases = install(flow.profiles, names, flow.batch);
+        const aliases = await install(flow.profiles, names, flow.batch);
         if (!aliases) return false;
         if (flow.steps.length) {
             for (const s of flow.steps) s.template = aliases.get(s.template);
@@ -178,16 +182,16 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         status('已载入方案，关联模板已加入协议库，未启动网络。');
         return true;
     }
-    $('flow-example').onchange = () => {
+    $('flow-example').onchange = async () => {
         const type = $('flow-example').value;
         $('flow-example').value = '';
         try {
             if (['power','station'].includes(type)) {
-                if (!example(type)) return;
+                if (!await example(type)) return;
                 basic();
                 status('示例已载入，点「开始验证」可检查四条请求。');
             } else if (type) {
-                const loaded = load(F.examples(type), type === 'server' ? 'client' : type === 'client' ? 'server' : 'auto');
+                const loaded = await load(F.examples(type), type === 'server' ? 'client' : type === 'client' ? 'server' : 'auto');
                 if (loaded && type === 'pulse') switchMode('trial');
             }
         } catch (err) { status(err.message, true); }
@@ -287,10 +291,10 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
             if (!Number.isInteger(peerPort) || peerPort > 65535 || peerPort < (passive ? 0 : 1)) throw new Error('请填写有效对端端口，只有被动接收可填 0');
             if (!Number.isInteger(localPort) || localPort < 1 || localPort > 65535) throw new Error('请填写本地端口 1 至 65535');
             P.validatePeer(peer);
-            if (standalone && active?.hasState && !confirm('重启模拟会清空当前设备状态，继续吗？')) return;
+            if (standalone && active?.hasState && !await window.confirmAction('重启模拟会清空当前设备状态，继续吗？')) return;
             if (!standalone) {
                 const loop = steps.some((s, i) => s.next <= i + 1 || s.failure <= i + 1);
-                if (!confirm(`将从本地 UDP ${localPort} 与 ${peer}:${peerPort || '首个匹配端口'} 实际收发。\n共 ${steps.length} 步，后台应答 ${flow.services.length} 条。${loop ? '包含循环。' : ''}\n关闭模拟台后继续运行，可从主界面停止。确认启动？`)) return;
+                if (!await window.confirmAction(`将从本地 UDP ${localPort} 与 ${peer}:${peerPort || '首个匹配端口'} 实际收发。\n共 ${steps.length} 步，后台应答 ${flow.services.length} 条。${loop ? '包含循环。' : ''}\n关闭模拟台后继续运行，可从主界面停止。确认启动？`)) return;
             }
             if (!tcp && !port() && !await api.startUDPServer(localPort)) throw new Error('启动监听失败，请检查端口占用');
         }
@@ -307,7 +311,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
     }
     action('execute', async () => {
         if (pending || !$('studio').open) return;
-        if (mode !== 'offline' && isDirty() && !confirm('协议编辑中有未保存的修改。本次使用已保存的模板，继续吗？')) return;
+        if (mode !== 'offline' && isDirty() && !await window.confirmAction('协议编辑中有未保存的修改。本次使用已保存的模板，继续吗？')) return;
         if (!advanced.checked && mode !== 'reply') {
             return mode === 'offline' ? trial.offline(requests()) : trial.run(requests());
         }

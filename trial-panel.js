@@ -215,7 +215,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
         const names = [...new Set(plan.map(step => step.name))].join('、');
         const unlinked = plan.some(step => !step.response.fields.some(f => f.kind === 'copy'));
         const hint = unlinked ? '\n部分响应未回填请求字段，请注意同类迟到包。' : '';
-        if (!confirm(`向 ${dest} 发送 ${total} 条 ${config.protocol} 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
+        if (!await window.confirmAction(`向 ${dest} 发送 ${total} 条 ${config.protocol} 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
         prepare();
         setRunning(true);
         status('正在实测，关闭模拟台会停止后续请求。');

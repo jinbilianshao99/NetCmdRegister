@@ -19,10 +19,7 @@ const dgram = require('dgram'); // 用于 UDP 通信的 Node.js 模块
 const net = require('net'); // 用于 TCP 通信的 Node.js 模块
 const fs = require('fs/promises'); // 用于文件读写
 
-const { createFlow, createPair } = require('./udp-flow');
-const { createTcpDevice } = require('./tcp-device');
 const { createPacketLog } = require('./packet-log');
-const { runTrial } = require('./trial');
 const { isValidHexPayload } = require('./utils');
 
 /**
@@ -35,6 +32,7 @@ const { isValidHexPayload } = require('./utils');
 const createWindow = () => {
     // 创建浏览器窗口实例
     const win = new BrowserWindow({
+        show: false,
         width: 1280,    // 窗口初始宽度
         height: 900,    // 窗口初始高度
         minWidth: 960,
@@ -57,7 +55,13 @@ const createWindow = () => {
         if (links.has(url)) shell.openExternal(url).catch(err => console.error(err.message));
         return { action: 'deny' };
     });
-    win.loadFile(entry);
+    // 首帧已绘制再交给窗口管理器，避免合成器先显示空白窗口再重绘。
+    win.once('ready-to-show', () => win.show());
+    win.loadFile(entry).catch(err => {
+        if (win.isDestroyed() || err.code === 'ERR_ABORTED') return;
+        dialog.showErrorBox('无法打开主界面', err.message);
+        win.close();
+    });
 
     // UDP 原路应答发往客户端的临时端口，主动上报则通常发往单独的监听端口。
     const packets = createPacketLog(rows => {
@@ -86,6 +90,7 @@ const createWindow = () => {
             if (!win.isDestroyed() && !controller.signal.aborted) win.webContents.send('trial-progress', data);
         };
         try {
+            const { runTrial } = require('./trial');
             const report = await runTrial(config, {
                 signal: controller.signal,
                 onProgress: notify,
@@ -129,6 +134,7 @@ const createWindow = () => {
         };
         if (protocol === 'TCP') {
             if (config.pair || config.peerPort !== 0 || !config.port) throw new Error('请检查 TCP 模拟端口与任务');
+            const { createTcpDevice } = require('./tcp-device');
             const engine = createTcpDevice(config, {
                 connections: count => notify({ connections: count }),
                 packet: (type, bytes, address, name) => {
@@ -151,6 +157,7 @@ const createWindow = () => {
                 throw err;
             }
         }
+        const { createFlow, createPair } = require('./udp-flow');
         if (config?.pair) {
             const engine = createPair(config.flow, config.pair, notify);
             simulation = { engine, session };

@@ -50,6 +50,31 @@ const commandCountBadge = document.getElementById('command-count');
 const payloadHint = document.getElementById('payload-hint');
 const themeToggleBtn = document.getElementById('theme-toggle');
 
+// 保持在同一 WebContents 内，避免 X11 下关闭原生确认窗口后丢失键盘焦点。
+// 关闭、Esc 和取消都返回 false。重用前清空上一次确认的结果。
+window.confirmAction = (message, { title = '确认操作', ok = '确定', danger = false, alternate = '' } = {}) => {
+    const dialog = document.getElementById('confirm-action');
+    if (dialog.onclose) return Promise.resolve(false);
+    const accept = document.getElementById('confirm-ok');
+    const other = document.getElementById('confirm-alternate');
+    document.getElementById('confirm-title').textContent = title;
+    document.getElementById('confirm-message').textContent = message;
+    accept.textContent = ok;
+    accept.className = danger ? 'btn btn-danger' : 'btn btn-primary';
+    other.hidden = !alternate;
+    other.textContent = alternate;
+    dialog.returnValue = 'cancel';
+    const opener = document.activeElement;
+    dialog.showModal();
+    return new Promise(resolve => {
+        dialog.onclose = () => {
+            dialog.onclose = null;
+            if (opener?.isConnected && document.activeElement === document.body) opener.focus({ preventScroll: true });
+            resolve(alternate && dialog.returnValue === 'alternate' ? 'alternate' : dialog.returnValue === 'ok');
+        };
+    });
+};
+
 // --- 工具函数 ---
 const sleep = (ms) => new Promise(resolve => setTimeout(resolve, ms));
 
@@ -143,7 +168,7 @@ const refreshLog = (reset = false) => {
     exportLog.disabled = !count || !window.electronAPI;
     const stats = frozen || logs;
     logStats.textContent = `${frozen ? '已暂停 · ' : ''}显示 ${count} 条 · 发 ${stats.sentBytes} B · 收 ${stats.recvBytes} B`;
-    logContainer.scrollTop = logContainer.scrollHeight;
+    if (count) logContainer.scrollTop = logContainer.scrollHeight;
 };
 
 const recordLog = entry => {
@@ -192,80 +217,134 @@ exportLog.addEventListener('click', async () => {
 });
 resetLog();
 
-// --- 命令列表渲染 ---
+// 列表只挂载视口及前后缓冲行。勾选按完整筛选结果管理，滚动不会改变发送顺序。
+const rowHeight = 60;
+const rowGap = 6;
+const stride = rowHeight + rowGap;
+registeredCommandsList.style.setProperty('--row-height', rowHeight + 'px');
+registeredCommandsList.style.setProperty('--row-gap', rowGap + 'px');
+const selectedCommands = new Set();
+let matches = [];
+let windowStart = -1;
+const selectedIndexes = () => matches.filter(index => selectedCommands.has(index));
+
+function spacer(rows) {
+    const el = document.createElement('li');
+    el.setAttribute('aria-hidden', 'true');
+    el.style.flex = 'none';
+    el.style.height = (rows * stride - rowGap) + 'px';
+    return el;
+}
+
+function renderCommandWindow() {
+    if (!matches.length) return;
+    // 列表高度最多 310 px，按 8 行移动，留足键盘翻动时的可见范围。
+    const top = Math.floor(registeredCommandsList.scrollTop / stride);
+    const start = Math.min(Math.max(0, matches.length - 32), Math.max(0, Math.floor(top / 8) * 8 - 8));
+    if (start === windowStart) return;
+    windowStart = start;
+    const end = Math.min(matches.length, start + 32);
+    const focus = registeredCommandsList.contains(document.activeElement) ? document.activeElement : null;
+    const fragment = document.createDocumentFragment();
+    if (start) fragment.appendChild(spacer(start));
+    for (let pos = start; pos < end; pos++) {
+        const index = matches[pos];
+        const cmd = commands[index];
+        const li = document.createElement('li');
+        li.className = 'cmd-item';
+        li.setAttribute('aria-posinset', pos + 1);
+        li.setAttribute('aria-setsize', matches.length);
+        const safeName = NCU.escapeHtml(cmd.name);
+        const safePayload = NCU.escapeHtml(cmd.payload);
+        li.innerHTML = `
+            <div class="cmd-item-main">
+                <input type="checkbox" class="checkbox-input command-checkbox" data-index="${index}" aria-label="选择 ${safeName}" ${selectedCommands.has(index) ? 'checked' : ''}>
+                <div class="cmd-item-info">
+                    <span class="cmd-item-name">${safeName}</span>
+                    <p class="cmd-item-payload">${safePayload}</p>
+                </div>
+            </div>
+            <div class="cmd-item-actions">
+                <button class="send-btn" data-index="${index}">发送</button>
+                <button class="edit-btn" title="编辑" aria-label="编辑 ${safeName}" data-index="${index}">
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
+                </button>
+                <button class="delete-btn" title="删除" aria-label="删除 ${safeName}" data-index="${index}">
+                    <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
+                </button>
+            </div>`;
+        fragment.appendChild(li);
+    }
+    if (end < matches.length) fragment.appendChild(spacer(matches.length - end));
+    registeredCommandsList.replaceChildren(fragment);
+    if (focus?.dataset.index) {
+        const selector = '.' + focus.classList[focus.classList.length - 1] + '[data-index="' + focus.dataset.index + '"]';
+        registeredCommandsList.querySelector(selector)?.focus({ preventScroll: true });
+    }
+}
+
+const updateSelectAllCheckboxState = () => {
+    const checked = selectedCommands.size;
+    selectAllCheckbox.checked = !!checked && checked === matches.length;
+    selectAllCheckbox.indeterminate = checked > 0 && checked < matches.length;
+};
+
 const renderRegisteredCommands = () => {
-    if (commandCountBadge) commandCountBadge.textContent = String(commands.length);
-    const keyword = commandSearchInput ? commandSearchInput.value.trim().toLowerCase() : '';
-    const filtered = [];
+    const keyword = commandSearchInput.value.trim().toLowerCase();
+    matches = [];
     for (let i = 0; i < commands.length; i++) {
         const cmd = commands[i];
-        if (!keyword || cmd.name.toLowerCase().includes(keyword) || cmd.payload.toLowerCase().includes(keyword)) {
-            filtered.push({ cmd, index: i });
-        }
+        if (!keyword || cmd.name.toLowerCase().includes(keyword) || cmd.payload.toLowerCase().includes(keyword)) matches.push(i);
     }
-    if (commands.length === 0) {
-        registeredCommandsList.innerHTML = `<li class="cmd-empty">暂无命令，请在「添加 / 编辑」页签中新增。</li>`;
-    } else if (filtered.length === 0) {
-        registeredCommandsList.innerHTML = `<li class="cmd-empty">没有匹配 "${NCU.escapeHtml(keyword)}" 的命令。</li>`;
-    } else {
-        const fragment = document.createDocumentFragment();
-        for (const { cmd, index } of filtered) {
-            const li = document.createElement('li');
-            li.className = 'cmd-item';
-            const safeName = NCU.escapeHtml(cmd.name);
-            const safePayload = NCU.escapeHtml(cmd.payload);
-            li.innerHTML = `
-                <div class="cmd-item-main">
-                    <input type="checkbox" class="checkbox-input command-checkbox" data-index="${index}">
-                    <div class="cmd-item-info">
-                        <span class="cmd-item-name">${safeName}</span>
-                        <p class="cmd-item-payload">${safePayload}</p>
-                    </div>
-                </div>
-                <div class="cmd-item-actions">
-                    <button class="send-btn" data-index="${index}">发送</button>
-                    <button class="edit-btn" title="编辑" aria-label="编辑 ${safeName}" data-index="${index}">
-                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path d="M17.414 2.586a2 2 0 00-2.828 0L7 10.172V13h2.828l7.586-7.586a2 2 0 000-2.828z" /><path fill-rule="evenodd" d="M2 6a2 2 0 012-2h4a1 1 0 010 2H4v10h10v-4a1 1 0 112 0v4a2 2 0 01-2 2H4a2 2 0 01-2-2V6z" clip-rule="evenodd" /></svg>
-                    </button>
-                    <button class="delete-btn" title="删除" aria-label="删除 ${safeName}" data-index="${index}">
-                        <svg viewBox="0 0 20 20" fill="currentColor" aria-hidden="true"><path fill-rule="evenodd" d="M9 2a1 1 0 00-.894.553L7.382 4H4a1 1 0 000 2v10a2 2 0 002 2h8a2 2 0 002-2V6a1 1 0 100-2h-3.382l-.724-1.447A1 1 0 0011 2H9zM7 8a1 1 0 012 0v6a1 1 0 11-2 0V8zm5-1a1 1 0 00-1 1v6a1 1 0 102 0V8a1 1 0 00-1-1z" clip-rule="evenodd" /></svg>
-                    </button>
-                </div>`;
-            fragment.appendChild(li);
-        }
-        registeredCommandsList.replaceChildren(fragment);
-    }
+    commandCountBadge.textContent = String(commands.length);
+    selectedCommands.clear();
     updateSelectAllCheckboxState();
-};
-
-// --- 全选状态更新 ---
-const updateSelectAllCheckboxState = () => {
-    const allCheckboxes = document.querySelectorAll('.command-checkbox');
-    const checkedCount = document.querySelectorAll('.command-checkbox:checked').length;
-    if (allCheckboxes.length === 0) {
-        selectAllCheckbox.checked = false;
-        selectAllCheckbox.indeterminate = false;
-        return;
+    registeredCommandsList.scrollTop = 0;
+    windowStart = -1;
+    if (matches.length) renderCommandWindow();
+    else {
+        const empty = document.createElement('li');
+        empty.className = 'cmd-empty';
+        empty.textContent = commands.length ? '没有匹配 "' + keyword + '" 的命令。' : '暂无命令，请在「添加 / 编辑」页签中新增。';
+        registeredCommandsList.replaceChildren(empty);
     }
-    selectAllCheckbox.checked = checkedCount === allCheckboxes.length;
-    selectAllCheckbox.indeterminate = checkedCount > 0 && checkedCount < allCheckboxes.length;
 };
+registeredCommandsList.addEventListener('scroll', renderCommandWindow);
 
 // --- 本地存储 ---
-const saveCommands = () => {
+const commandStorageKey = 'netCmdRegisterCommands';
+let damagedCommands = null;
+const saveCommands = next => {
     try {
-        localStorage.setItem('netCmdRegisterCommands', JSON.stringify(commands));
+        if (damagedCommands !== null) {
+            localStorage.setItem(commandStorageKey + '.backup.' + Date.now(), damagedCommands);
+            damagedCommands = null;
+        }
+        localStorage.setItem(commandStorageKey, JSON.stringify(next));
     } catch (e) {
-        addLog(`保存命令失败：${e.message}`, 'error');
+        addLog(`保存命令失败，原列表未改变。${e.message}`, 'error');
+        return false;
     }
+    commands = next;
+    renderRegisteredCommands();
+    return true;
 };
 
 const loadCommands = () => {
+    let stored;
     try {
-        const stored = localStorage.getItem('netCmdRegisterCommands');
-        commands = stored ? JSON.parse(stored) : [];
-    } catch {
+        stored = localStorage.getItem(commandStorageKey);
+        const parsed = JSON.parse(stored ?? '[]');
+        if (!Array.isArray(parsed)) throw new Error('命令库格式无效');
+        commands = NCU.normalizeCommands(parsed);
+        if (commands.length !== parsed.length) {
+            damagedCommands = stored;
+            addLog(`已跳过 ${parsed.length - commands.length} 条异常命令，首次保存时将备份原命令库。`, 'error');
+        }
+    } catch (err) {
+        damagedCommands = stored ?? null;
         commands = [];
+        addLog('无法读取本地命令库。' + err.message, 'error');
     }
     renderRegisteredCommands();
 };
@@ -313,26 +392,20 @@ const handleAddCommand = () => {
         return;
     }
     const idx = commands.findIndex(cmd => cmd.name === name);
-    if (idx !== -1) {
-        commands[idx] = { name, payload };
-        addLog(`命令 "${name}" 已更新。`);
-    } else {
-        commands.push({ name, payload });
-        addLog(`命令 "${name}" 已添加。`);
-    }
+    const next = commands.slice();
+    next[idx < 0 ? next.length : idx] = { name, payload };
+    if (!saveCommands(next)) return;
+    addLog(`命令 "${name}" 已${idx < 0 ? '添加' : '更新'}。`);
     commandNameInput.value = '';
     commandPayloadTextarea.value = '';
     addCommandBtn.querySelector('span').textContent = '添加/更新命令';
     updatePayloadHint();
-    saveCommands();
-    renderRegisteredCommands();
-    selectAllCheckbox.checked = false;
     switchTab('list');
 };
 
 // 发送所选
 const handleSendSelectedCommands = async () => {
-    const checked = document.querySelectorAll('.command-checkbox:checked');
+    const checked = selectedIndexes();
     if (checked.length === 0) {
         addLog('没有选中任何命令，无法发送。', 'error');
         return;
@@ -343,9 +416,7 @@ const handleSendSelectedCommands = async () => {
         addLog('请填写有效的目标IP和端口！', 'error');
         return;
     }
-    const cmds = Array.from(checked)
-        .map(cb => commands[parseInt(cb.dataset.index, 10)])
-        .filter(Boolean);
+    const cmds = checked.map(i => commands[i]);
     const results = await Promise.all(cmds.map(cmd =>
         sendCommand({ ip: destIp, port: destPort, payload: cmd.payload }, cmd.name)
             .then(() => ({ cmd, ok: true }))
@@ -369,10 +440,7 @@ const handleRegisteredListActions = (e) => {
     const idx = parseInt(target.dataset.index, 10);
     if (target.classList.contains('delete-btn')) {
         const name = commands[idx].name;
-        commands.splice(idx, 1);
-        addLog(`命令 "${name}" 已删除。`);
-        saveCommands();
-        renderRegisteredCommands();
+        if (saveCommands(commands.toSpliced(idx, 1))) addLog(`命令 "${name}" 已删除。`);
     } else if (target.classList.contains('edit-btn')) {
         const cmd = commands[idx];
         commandNameInput.value = cmd.name;
@@ -391,6 +459,8 @@ const handleRegisteredListActions = (e) => {
         sendCommand({ ip: destIp, port: destPort, payload: cmd.payload }, cmd.name)
             .catch(err => addLog(`发送失败: "${cmd.name}" ${err.message}`, 'error'));
     } else if (target.classList.contains('command-checkbox')) {
+        if (target.checked) selectedCommands.add(idx);
+        else selectedCommands.delete(idx);
         updateSelectAllCheckboxState();
     }
 };
@@ -416,7 +486,9 @@ const handleToggleUdpService = async () => {
 // 全选
 const handleSelectAll = () => {
     const isChecked = selectAllCheckbox.checked;
-    document.querySelectorAll('.command-checkbox').forEach(cb => cb.checked = isChecked);
+    selectedCommands.clear();
+    if (isChecked) for (const index of matches) selectedCommands.add(index);
+    registeredCommandsList.querySelectorAll('.command-checkbox').forEach(cb => cb.checked = isChecked);
     updateSelectAllCheckboxState();
 };
 
@@ -443,29 +515,31 @@ const handleImportCommands = async () => {
         // 询问合并还是覆盖（当前已有命令时）
         let mode = 'overwrite';
         if (commands.length > 0) {
-            mode = confirm('已有命令。点击「确定」按名称合并，点击「取消」可选择覆盖或退出。')
-                ? 'merge'
-                : 'overwrite';
-            if (mode === 'overwrite' && !confirm('覆盖全部已有命令？此操作无法撤销。')) return;
+            const choice = await window.confirmAction('合并时保留已有的同名命令。覆盖会替换整个命令列表。', {
+                title: '导入命令', ok: '合并', alternate: '覆盖…'
+            });
+            if (!choice) return;
+            mode = choice === 'alternate' ? 'overwrite' : 'merge';
+            if (mode === 'overwrite' && !await window.confirmAction('覆盖全部已有命令？此操作无法撤销。', { ok: '覆盖', danger: true })) return;
         }
 
         if (mode === 'merge') {
+            const next = commands.slice();
             const nameSet = new Set(commands.map(c => c.name));
             let mergedCount = 0;
             for (const cmd of imported) {
                 if (!nameSet.has(cmd.name)) {
-                    commands.push(cmd);
+                    next.push(cmd);
                     nameSet.add(cmd.name);
                     mergedCount++;
                 }
             }
+            if (!saveCommands(next)) return;
             addLog(`合并导入完成: 新增 ${mergedCount} 条，跳过重名 ${imported.length - mergedCount} 条${skipped ? `，忽略非法 ${skipped} 条` : ''}。`);
         } else {
-            commands = imported;
+            if (!saveCommands(imported)) return;
             addLog(`覆盖导入完成: 共 ${commands.length} 条命令${skipped ? `，忽略非法 ${skipped} 条` : ''}。`);
         }
-        saveCommands();
-        renderRegisteredCommands();
     } catch (err) {
         addLog(`导入失败: ${err.message}`, 'error');
     }
@@ -492,8 +566,7 @@ const stopSchedule = (reason) => {
 
 const runRound = async (run) => {
     if (schedule !== run) return;
-    const selected = Array.from(document.querySelectorAll('.command-checkbox:checked'),
-        cb => commands[Number(cb.dataset.index)]);
+    const selected = selectedIndexes().map(index => commands[index]);
     if (!selected.length) return stopSchedule('没有选中命令，定时发送已停止。');
 
     const start = window.performance.now();
@@ -533,7 +606,7 @@ const handleToggleScheduledSend = () => {
     if (!roundInput.value || !Number.isSafeInteger(limit) || limit < 0) {
         return addLog('请输入非负整数轮数，0 表示不限。', 'error');
     }
-    if (!document.querySelector('.command-checkbox:checked')) {
+    if (!selectedCommands.size) {
         return addLog('请至少选择一个命令！', 'error');
     }
     schedule = { interval, limit, ip, port, round: 0, ok: 0, failed: 0 };
@@ -620,22 +693,17 @@ tabAddBtn.addEventListener('click', () => {
     updatePayloadHint();
     switchTab('add');
 });
-deleteSelectedBtn.addEventListener('click', () => {
-    const checked = document.querySelectorAll('.command-checkbox:checked');
+deleteSelectedBtn.addEventListener('click', async () => {
+    const checked = selectedIndexes();
     if (checked.length === 0) {
         addLog('没有选中任何命令，无法删除。', 'error');
         return;
     }
 
-    if (!confirm(`确定要删除选中的 ${checked.length} 条命令吗？`)) return;
+    if (!await window.confirmAction(`确定要删除选中的 ${checked.length} 条命令吗？`, { title: '删除所选命令', ok: '删除', danger: true })) return;
 
-    const indexes = Array.from(checked).map(cb => parseInt(cb.dataset.index, 10)).sort((a,b) => b - a);
-    indexes.forEach(idx => commands.splice(idx, 1));
-
-    addLog(`已删除 ${indexes.length} 条命令。`);
-    saveCommands();
-    renderRegisteredCommands();
-    selectAllCheckbox.checked = false;
+    const indexes = new Set(checked);
+    if (saveCommands(commands.filter((_, i) => !indexes.has(i)))) addLog(`已删除 ${checked.length} 条命令。`);
 });
 
 // --- 主进程事件监听 ---
@@ -657,12 +725,12 @@ window.addEventListener('load', () => {
 });
 
 // 协议工作台沿用主界面的目标地址、连接、发送日志与监听服务。
-window.setupProtocolStudio({
+const studioOptions = {
     target: () => ({ ip: destIpInput.value.trim(), port: Number(destPortInput.value), protocol: protocolSelect.value }),
     port: () => isServerRunning ? Number(localPortInput.value) : null,
     latest: () => (frozen?.rows || logs.since()).findLast(row => row.type === 'recv'),
-    register: (name, payload) => {
-        if ((commandNameInput.value || commandPayloadTextarea.value) && !confirm('替换添加/编辑页中未保存的内容？')) {
+    register: async (name, payload) => {
+        if ((commandNameInput.value || commandPayloadTextarea.value) && !await window.confirmAction('替换添加/编辑页中未保存的内容？', { ok: '替换' })) {
             throw new Error('已保留原命令草稿');
         }
         commandNameInput.value = name;
@@ -670,9 +738,33 @@ window.setupProtocolStudio({
         addCommandBtn.querySelector('span').textContent = '添加/更新命令';
         updatePayloadHint();
         switchTab('add');
-        commandNameInput.focus();
+        return commandNameInput;
     },
     recordLog,
     send: sendCommand,
     log: addLog
-});
+};
+
+if (window.electronAPI?.version) {
+    const version = 'v' + window.electronAPI.version;
+    document.getElementById('app-version').textContent = version;
+    document.title += ' ' + version;
+}
+const studioButton = document.getElementById('studio-open');
+let openStudio;
+let loadingStudio = false;
+studioButton.onclick = async () => {
+    if (loadingStudio) return;
+    loadingStudio = true;
+    try {
+        if (!openStudio) {
+            await import('./studio-loader.mjs');
+            openStudio = window.setupProtocolStudio(studioOptions);
+        }
+        await openStudio();
+    } catch (err) {
+        addLog('打开协议模拟台失败。' + err.message, 'error');
+    } finally {
+        loadingStudio = false;
+    }
+};

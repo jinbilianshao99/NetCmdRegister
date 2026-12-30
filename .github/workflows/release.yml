@@ -35,7 +35,7 @@ jobs:
 
       - name: 语法检查
         run: |
-          for f in packet-log.js flow-model.js udp-flow.js flow-steps.js flow-panel.js flow.test.js trial.js tcp-framing.js tcp-device.js tcp.test.js trial-panel.js trial.test.js field-values.js field-editor.js device-panel.js main.js preload.js renderer.js utils.js utils.test.js protocol.js studio.js protocol.test.js electron-smoke.js; do
+          for f in studio-loader.mjs electron-ui.js packet-log.js flow-model.js udp-flow.js flow-steps.js flow-panel.js flow.test.js trial.js tcp-framing.js tcp-device.js tcp.test.js trial-panel.js trial.test.js field-values.js field-editor.js device-panel.js main.js preload.js renderer.js utils.js utils.test.js protocol.js studio.js protocol.test.js electron-smoke.js; do
             node --check "$f" && echo "OK $f"
           done
 
