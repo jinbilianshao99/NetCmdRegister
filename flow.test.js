@@ -328,3 +328,31 @@ describe('回归 · 流程判定与方案预检', () => {
         expect(() => R.compile(flow)).toThrow(/预期为空/);
     });
 });
+
+describe('单向收发与混合序列', () => {
+    const profile = require('./examples/request-only.json');
+    const raw = P.generateRequests(profile, 1)[0];
+    test('导入方案和批量转步骤保留方向，单向请求不生成回包', async () => {
+        const profiles = [profile, P.example()];
+        const text = raw + '\n' + P.generateRequests(profiles[1], 1)[0];
+        const services = profiles.map(p => p.name);
+        const flow = { ...R.create(), profiles, services };
+        expect(() => R.compile({ ...flow, batch: text })).not.toThrow();
+        const steps = R.fromBatch(profiles, text);
+        expect(steps.map(s => s.action)).toEqual(['send', 'ask']);
+        const server = harness(flow);
+        server.rx(raw);
+        expect(server.frames).toHaveLength(0);
+        server.stop();
+        const client = harness(single('send', profile));
+        await client.waitFor(1);
+        expect(client.last().result).toBe('completed');
+        const receiver = harness(single('receive', profile));
+        receiver.rx(raw);
+        expect(receiver.frames).toHaveLength(0);
+        expect(receiver.last().result).toBe('completed');
+    });
+    test.each(['ask', 'listen', 'publish', 'answer'])('拒绝依赖响应帧的动作 %s', action => {
+        expect(() => R.compile(single(action, profile))).toThrow(/第 1 步.*只发请求.*只收请求/);
+    });
+});

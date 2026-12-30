@@ -1,0 +1,12 @@
+{
+  "version": 1,
+  "name": "控制通道参数配置",
+  "request": [
+    { "name": "消息类型", "size": 1, "kind": "fixed", "value": "A0" },
+    { "name": "长度", "size": 2, "kind": "length", "order": "le", "range": "field", "startField": "控制通道id" },
+    { "name": "控制通道id", "size": 4, "kind": "fixed", "value": "00 00 00 01" },
+    { "name": "子网号", "size": 1, "kind": "fixed", "value": "01" },
+    { "name": "校验", "size": 1, "kind": "check", "algorithm": "xor", "order": "be", "range": "field", "startField": "长度" }
+  ],
+  "response": null
+}

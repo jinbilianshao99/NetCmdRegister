@@ -11,11 +11,12 @@ function statistics(rows) {
     const passed = count('passed');
     const validated = count('validated');
     const matched = count('matched');
+    const sent = count('sent');
     const cancelled = count('cancelled');
-    const failed = rows.length - passed - matched - validated - cancelled;
+    const failed = rows.length - passed - matched - validated - cancelled - sent;
     const times = rows.filter(r => r.actual).map(r => r.elapsedMs);
     return {
-        passed, matched, validated, cancelled, failed, timeouts: count('timeout'),
+        passed, matched, validated, sent, cancelled, failed, timeouts: count('timeout'),
         ignored: rows.reduce((sum, row) => sum + row.ignored, 0),
         meanMs: times.length ? Math.round(times.reduce((a, b) => a + b, 0) * 100 / times.length) / 100 : null
     };
@@ -26,7 +27,8 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
     const plan = P.planTrial(config.profiles, config.text);
     const { ip, port, timeout, interval, stopOnFailure, protocol = 'UDP' } = config;
     const tcp = protocol === 'TCP';
-    const decoder = tcp && compileFraming(plan, 'response')();
+    const replies = tcp ? plan.filter(step => step.response) : [];
+    const decoder = replies.length ? compileFraming(replies, 'response')() : null;
     const report = {
         protocol, ip, port, timeout, interval, stopOnFailure, startedAt: Date.now(),
         total: plan.length, results: []
@@ -80,25 +82,26 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
             else finish('error', err);
         }
         function partial() {
-            if (!tcp || !decoder.buffered.length) return '';
+            if (!decoder?.buffered.length) return '';
             pending.partial = P.hex(decoder.buffered);
             return ' · TCP 帧未收全，已收 ' + decoder.buffered.length + ' B';
         }
         function expire() {
+            if (!plan[pending.index - 1].response) return complete('error', '请求写入超时，已停止下发');
             if (pending.ignored) complete('invalid', '未收到合格响应 · ' + pending.firstRejected.error + partial());
             else complete('timeout', `等待 ${timeout} ms 未收到完整响应` + partial());
         }
         function sendNext() {
             if (done) return;
-            if (tcp && decoder.buffered.length) return fail(new Error('步间收到不完整的 TCP 帧，已停止后续下发'));
+            if (decoder?.buffered.length) return fail(new Error('步间收到不完整的 TCP 帧，已停止后续下发'));
             const i = report.results.length;
-            const { name, input, expected, checks } = plan[i];
+            const { name, input, response, expected, checks } = plan[i];
             const row = pending = {
                 index: i + 1, name, request: P.hex(input), expected: expected ? P.hex(expected) : null,
                 expectedFields: checks ? Object.fromEntries(checks.map(c => [c.field.name, c.raw])) : null,
                 time: Date.now(), ignored: 0
             };
-            onProgress({ index: row.index, name });
+            onProgress({ index: row.index, name, requestOnly: !response });
             started = performance.now();
             if (done) return;
             timer = setTimeout(expire, timeout);
@@ -109,6 +112,8 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
                         return;
                     }
                     onPacket('sent', input, report.localPort, protocol + ' 实测 · ' + name);
+                    // 只在系统完成写入后推进，不把发送成功计作设备确认。
+                    if (!response && pending === row && !done) complete('sent');
                 };
                 if (tcp) socket.write(input, sent);
                 else socket.send(input, sent);
@@ -119,9 +124,10 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
         socket.on('error', fail);
         function receive(bytes) {
             if (!pending || done) return;
+            const { input, expected, response, checks } = plan[pending.index - 1];
+            if (!response) return;
             const received = performance.now();
             if (received - started >= timeout) return expire();
-            const { input, expected, response, checks } = plan[pending.index - 1];
             const issue = response.mismatch(bytes, input);
             if (issue) {
                 // 错站、旧流水号及坏帧都不能抢占本次响应。仅保留首个样本，不延长超时。
@@ -140,6 +146,7 @@ function runTrial(config, { signal, onProgress = () => {}, onPacket = () => {} }
         if (tcp) {
             socket.setNoDelay(true);
             socket.on('data', chunk => {
+                if (!decoder || done) return;
                 try {
                     for (const frame of decoder.split(chunk)) {
                         receive(frame);

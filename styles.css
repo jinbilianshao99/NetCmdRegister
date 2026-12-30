@@ -1521,10 +1521,28 @@ textarea {
     font-weight: 500;
 }
 
+#preview-size:empty,
 #studio footer:empty {
     display: none;
 }
 
+#studio .request-option {
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
+    padding-left: 8px;
+    cursor: pointer;
+}
+
+#studio #editor-panel [aria-invalid="true"] {
+    border-color: var(--danger-text);
+}
+
+#studio #field-rows [aria-invalid="true"]:focus {
+    box-shadow: 0 0 0 3px var(--danger-soft);
+}
+
+#studio #template-issue,
 #studio footer.invalid {
     color: var(--danger-text);
 }

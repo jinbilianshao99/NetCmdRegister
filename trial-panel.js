@@ -13,7 +13,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
 
     const check = $('generate-check');
     const raw = $('generate-raw');
-    const expectedField = () => chosen()[profiles.selectedIndex]?.response.find(f => f.name === check.value);
+    const expectedField = () => chosen()[profiles.selectedIndex]?.response?.find(f => f.name === check.value);
     function mountExpected() {
         const f = expectedField();
         if (!f) return;
@@ -31,6 +31,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
 
     function updateFields() {
         const profile = chosen()[profiles.selectedIndex];
+        check.closest('label').hidden = profile?.response === null;
         check.replaceChildren(new window.Option('不指定数据项', ''));
         for (const f of profile?.response || []) {
             if (f.kind === 'data') check.add(new window.Option(f.name, f.name));
@@ -39,7 +40,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
         fields.replaceChildren(new window.Option('不递增', ''));
         for (const f of profile?.request || []) {
             if (f.kind !== 'data' || f.size > 8) continue;
-            const copied = profile.response.some(r => r.kind === 'copy' && r.source === f.name);
+            const copied = profile.response?.some(r => r.kind === 'copy' && r.source === f.name);
             fields.add(new window.Option(f.name + (copied ? ' · 回填' : ''), f.name));
         }
         $('generate-order').disabled = true;
@@ -80,7 +81,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
 
     const labels = {
         unchecked: '未断言', passed: '通过', matched: '字段通过', validated: '验帧', mismatch: '不符', invalid: '无效帧',
-        timeout: '超时', cancelled: '中止', error: '错误'
+        timeout: '超时', cancelled: '中止', error: '错误', sent: '已发送', request: '请求有效'
     };
     function resultNode(row) {
         const el = document.createElement('div');
@@ -88,7 +89,8 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
         if (row.error || row.ignored) el.classList.add('anomaly');
         const badge = document.createElement('strong');
         badge.textContent = labels[row.status];
-        badge.className = row.error ? 'failed' : ['unchecked', 'validated'].includes(row.status) ? row.status : 'passed';
+        badge.className = row.error ? 'failed' : ['sent', 'request', 'validated'].includes(row.status) ? 'validated'
+            : row.status === 'unchecked' ? 'unchecked' : 'passed';
         const title = document.createElement('span');
         title.textContent = row.index + ' · ' + row.name + (row.elapsedMs === undefined ? '' : '\n' + row.elapsedMs + ' ms');
         const body = document.createElement('code');
@@ -104,22 +106,26 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
         return el;
     }
 
-    api?.onTrialProgress(({ index, name, row, packet }) => {
+    api?.onTrialProgress(({ index, name, row, packet, requestOnly }) => {
         if (packet) return recordLog(packet);
         if (!running) return;
         if (row) {
             results.append(resultNode(row));
             state.textContent = `已执行 ${row.index} / ${total} · ${labels[row.status]}`;
         }
-        else state.textContent = `等待响应 · ${index} / ${total} · ${name}`;
+        else state.textContent = (requestOnly ? '正在发送' : '等待响应') + ` · ${index} / ${total} · ${name}`;
     });
 
     function renderReport(data) {
         report = data;
         const rows = data.results;
-        const { passed, matched, validated, failed, cancelled, timeouts, ignored, meanMs } = data.stats;
-        const counts = [passed + ' 通过', validated + ' 验帧', failed + ' 失败' + (timeouts ? '（含 ' + timeouts + ' 超时）' : '')];
-        if (matched) counts.splice(1, 0, matched + ' 字段通过');
+        const { passed, matched, validated, sent, failed, cancelled, timeouts, ignored, meanMs } = data.stats;
+        const counts = [];
+        if (sent) counts.push(sent + ' 已发送（无需响应）');
+        if (passed || !sent) counts.push(passed + ' 通过');
+        if (matched) counts.push(matched + ' 字段通过');
+        if (validated || !sent) counts.push(validated + ' 验帧');
+        counts.push(failed + ' 失败' + (timeouts ? '（含 ' + timeouts + ' 超时）' : ''));
         if (cancelled) counts.push('1 中止');
         if (data.skipped) counts.push(data.skipped + ' 未执行');
         if (ignored) counts.push('忽略 ' + ignored + ' 帧');
@@ -184,17 +190,24 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
         const lines = text.split(/\r?\n/).map(l => l.trim()).filter(Boolean);
         const data = rows.map((r, i) => ({
             ...r, index: i + 1, name: r.name || '请求', request: lines[i].split('=>')[0].trim(),
-            expectedFields: r.criteria, status: r.error ? 'mismatch' : r.criteria ? 'matched' : r.checked ? 'passed' : 'unchecked'
+            expectedFields: r.criteria, status: r.error ? 'mismatch' : r.requestOnly ? 'request' : r.criteria ? 'matched' : r.checked ? 'passed' : 'unchecked'
         }));
         const failed = rows.filter(r => r.error).length;
         const passed = rows.filter(r => !r.error && r.checked).length;
+        const requests = rows.filter(r => r.requestOnly).length;
         prepare();
         report = { protocol: 'offline', version: api?.version, startedAt: Date.now(), text, results: data };
         state.textContent = '本地验证 · 未发送网络数据';
         state.className = failed ? 'issue' : 'success';
         $('trial-export').disabled = false;
         $('trial-filter').hidden = !failed;
-        $('trial-summary').textContent = passed + ' 通过 · ' + failed + ' 失败 · ' + (rows.length - passed - failed) + ' 未断言';
+        const unchecked = rows.length - passed - failed - requests;
+        const counts = [];
+        if (requests) counts.push(requests + ' 请求有效（无需响应）');
+        if (passed || !requests) counts.push(passed + ' 通过');
+        counts.push(failed + ' 失败');
+        if (unchecked || !requests) counts.push(unchecked + ' 未断言');
+        $('trial-summary').textContent = counts.join(' · ');
         results.append(...data.map(resultNode));
         status('本地验证已完成，未影响正在运行的模拟设备');
     }
@@ -213,9 +226,13 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
         P.validateTrialOptions(config);
         const dest = config.ip + ':' + config.port;
         const names = [...new Set(plan.map(step => step.name))].join('、');
-        const unlinked = plan.some(step => !step.response.fields.some(f => f.kind === 'copy'));
+        const oneWay = plan.filter(step => !step.response).length;
+        const unlinked = plan.some(step => step.response && !step.response.fields.some(f => f.kind === 'copy'));
         const hint = unlinked ? '\n部分响应未回填请求字段，请注意同类迟到包。' : '';
-        if (!await window.confirmAction(`向 ${dest} 发送 ${total} 条 ${config.protocol} 请求？\n${names}\n整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial} 条。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
+        const summary = [];
+        if (oneWay) summary.push('只发不等响应 ' + oneWay + ' 条');
+        if (oneWay < total) summary.push(`整帧比对 ${exact} 条，字段比对 ${partial} 条，仅验帧 ${total - exact - partial - oneWay} 条`);
+        if (!await window.confirmAction(`向 ${dest} 发送 ${total} 条 ${config.protocol} 请求？\n${names}\n${summary.join('，')}。${hint}\n控制指令可能改变设备状态，已发出的请求无法撤回。`)) return;
         prepare();
         setRunning(true);
         status('正在实测，关闭模拟台会停止后续请求。');
@@ -229,6 +246,7 @@ window.createTrialPanel = ({ api, action, status, log, recordLog, target, chosen
             renderReport(data);
             if (data.error || data.stats.failed) status(data.error || '存在失败项，请查看步骤详情或导出报告。', true);
             else if (data.reason === 'cancelled') status('已停止下发，已发出的请求无法撤回。');
+            else if (oneWay) status('仅请求项的「已发送」表示本机完成写入，设备是否执行请另行查询。');
             else status('通过表示整帧一致，字段通过仅核对指定数据项。所有合格响应均检查帧结构、回填字段和校验。');
         } catch (err) {
             state.textContent = '实测未完成';

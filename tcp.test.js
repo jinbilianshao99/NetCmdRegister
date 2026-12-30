@@ -244,3 +244,23 @@ describe('TCP 下发与联调报告', () => {
         expect(requests).toHaveLength(1);
     }));
 });
+
+describe('TCP 仅请求下发与静默接收', () => {
+    const profiles = P.stateExamples();
+    profiles[1].response = null;
+    profiles[1].state.bindings[0].target = '';
+    const flow = { ...F.create(), profiles, services: profiles.map(p => p.name) };
+    test('同一连接写入后查询，只有查询产生响应', () => withDevice(async (engine, port) => {
+        const text = P.hex(control) + '\n' + P.hex(query) + ' => ' + P.hex(on);
+        const report = await runTrial({ ...config, profiles, text, port }, { signal: new AbortController().signal });
+        expect(report.results.map(row => row.status)).toEqual(['sent', 'passed']);
+        expect(report.stats).toMatchObject({ sent: 1, passed: 1, failed: 0, ignored: 0 });
+        expect(engine.frames.filter(f => f.type === 'sent').map(f => f.bytes)).toEqual([on]);
+    }, { flow }));
+    test('纯发送不构造响应分帧器，连续写入不超时', () => withDevice(async (engine, port) => {
+        const text = [P.hex(control), P.hex(control)].join('\n');
+        const report = await runTrial({ ...config, profiles, text, port }, { signal: new AbortController().signal });
+        expect(report.stats).toMatchObject({ sent: 2, passed: 0, failed: 0, timeouts: 0, meanMs: null });
+        expect(engine.frames.some(f => f.type === 'sent')).toBe(false);
+    }, { flow }));
+});

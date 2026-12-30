@@ -90,64 +90,77 @@
     }
 
     function compileFrame(rows, request) {
-        if (!Array.isArray(rows) || !rows.length || rows.length > 64) throw new Error('每帧需要 1 至 64 个字段');
+        // 预览、保存和导入共用诊断，编辑器按结构化位置定位，避免解析中文错误文本。
+        function invalid(reason, index, key) {
+            const side = request ? 'response' : 'request';
+            const name = rows?.[index]?.name;
+            const field = typeof name === 'string' && name.trim() ? '「' + name + '」' : '';
+            const where = index == null ? '' : ' · 第 ' + (index + 1) + ' 行' + field;
+            const label = request ? '响应帧' : '请求帧';
+            return Object.assign(new Error(label + where + ' · ' + reason), { side, index, key });
+        }
+        if (!Array.isArray(rows) || !rows.length || rows.length > 64) throw invalid('每帧需要 1 至 64 个字段');
         const names = new Set();
         let size = 0;
-        const fields = rows.map(row => {
+        const fields = rows.map((row, i) => {
             const f = { ...row, offset: size, bytes: undefined };
             if (typeof f.name !== 'string' || !f.name.trim() || names.has(f.name) || f.name.length > 48) {
-                throw new Error('字段名不能为空、重复或超过 48 个字符');
+                throw invalid('字段名不能为空、重复或超过 48 个字符', i, 'name');
             }
             names.add(f.name);
             if (!Number.isInteger(f.size) || f.size < 1 || (size += f.size) > 4096) {
-                throw new Error(f.name + ' 宽度须为正整数，整帧最多 4096 字节');
+                throw invalid('宽度须为正整数，整帧最多 4096 字节', i, 'size');
             }
             if (f.view != null) {
-                if (!['fixed', 'data'].includes(f.kind)) throw new Error('仅固定值和数据项支持字段格式');
+                if (!['fixed', 'data'].includes(f.kind)) throw invalid('仅固定值和数据项支持字段格式', i, 'kind');
                 try { f.view = values.normalize(f.view, f.size); }
-                catch (err) { throw new Error(f.name + ' · ' + err.message); }
+                catch (err) { throw invalid(err.message, i, 'value'); }
             }
             if (f.kind === 'fixed' || f.kind === 'data') {
-                try { f.bytes = parse(f.value); } catch (err) { throw new Error(f.name + ' · ' + err.message); }
-                if (f.bytes.length !== f.size) throw new Error(f.name + ' 需要 ' + f.size + ' 字节');
+                if (typeof f.value !== 'string' || !f.value.trim()) throw invalid('请填写 ' + f.size + ' 字节 HEX 值', i, 'value');
+                try { f.bytes = parse(f.value); }
+                catch { throw invalid('请输入完整的 HEX 字节，每字节两位，共 ' + f.size + ' 字节', i, 'value'); }
+                if (f.bytes.length !== f.size) throw invalid('需要 ' + f.size + ' 字节，当前 ' + f.bytes.length + ' 字节', i, 'value');
             } else if (f.kind === 'copy') {
                 const source = request?.fields.find(r => r.name === f.source);
-                if (!source || source.size !== f.size) throw new Error(f.name + ' 需要选择等宽的请求字段');
+                if (!source || source.size !== f.size) throw invalid('需要选择等宽的请求字段', i, 'source');
                 f.sourceOffset = source.offset;
             } else if (f.kind === 'length' || f.kind === 'check') {
-                if (!['le', 'be'].includes(f.order)) throw new Error(f.name + ' 字节序无效');
-                if (f.kind === 'length' && ![1, 2, 4].includes(f.size)) throw new Error('长度字段支持 1、2 或 4 字节');
+                if (!['le', 'be'].includes(f.order)) throw invalid('字节序无效', i, 'order');
+                if (f.kind === 'length' && ![1, 2, 4].includes(f.size)) throw invalid('长度字段支持 1、2 或 4 字节', i, 'size');
                 if (f.kind === 'check' && (typeof f.algorithm !== 'string' || !Object.hasOwn(algorithms, f.algorithm) || algorithms[f.algorithm][1] !== f.size)) {
-                    throw new Error(f.name + ' 校验算法与宽度不匹配');
+                    throw invalid('校验算法与宽度不匹配', i, 'algorithm');
                 }
-            } else throw new Error(f.name + ' 类型无效');
+            } else throw invalid('类型无效', i, 'kind');
             return f;
         });
 
         const base = new Uint8Array(size);
         const checks = fields.filter(f => f.kind === 'check');
         const copies = fields.filter(f => f.kind === 'copy');
-        function boundary(name, end) {
+        function boundary(name, end, index) {
             if (name == null || name === '') return null;
             const field = fields.find(f => f.name === name);
-            if (!field) throw new Error('范围引用的字段不存在：' + name);
+            if (!field) throw invalid('范围引用的字段不存在：' + name, index, end ? 'endField' : 'startField');
             return field.offset + (end ? field.size - 1 : 0);
         }
-        for (const f of fields) {
+        for (const [i, f] of fields.entries()) {
             if (f.bytes) base.set(f.bytes, f.offset);
             if (!['length', 'check'].includes(f.kind)) continue;
             if (f.range === 'field') {
-                f.start = boundary(f.startField, false);
-                f.end = boundary(f.endField, true);
-            } else if (f.range != null && f.range !== 'byte') throw new Error('未知范围类型');
+                f.start = boundary(f.startField, false, i);
+                f.end = boundary(f.endField, true, i);
+            } else if (f.range != null && f.range !== 'byte') throw invalid('未知范围类型', i, 'range');
             f.start = f.start ?? 0;
             f.end = f.end ?? (f.kind === 'length' ? size - 1 : f.offset - 1);
             if (![f.start, f.end].every(Number.isInteger) || f.start < 0 || f.start > f.end || f.end >= size) {
-                throw new Error(f.name + ' 范围无效，请检查起止偏移');
+                throw invalid('范围无效，请检查起止偏移', i, f.range === 'field' ? 'startField' : (f.end >= size ? 'end' : 'start'));
             }
-            if (f.kind === 'length') base.set(integer(f.end - f.start + 1, f), f.offset);
-            else if (checks.some(c => f.start < c.offset + c.size && f.end >= c.offset)) {
-                throw new Error(f.name + ' 的计算范围不能包含校验字段');
+            if (f.kind === 'length') {
+                try { base.set(integer(f.end - f.start + 1, f), f.offset); }
+                catch (err) { throw invalid(err.message, i, 'size'); }
+            } else if (checks.some(c => f.start < c.offset + c.size && f.end >= c.offset)) {
+                throw invalid('计算范围不能包含校验字段', i, f.range === 'field' ? 'endField' : 'end');
             }
         }
 
@@ -238,7 +251,8 @@
             }
             keys.add(key);
             const from = request.fields.find(f => f.name === source && ['fixed', 'data'].includes(f.kind));
-            const to = response.fields.find(f => f.name === target && f.kind === 'data');
+            if (!response && (target || !source)) throw new Error(key + ' · 仅请求模板须选择请求写入字段，不能绑定响应读取');
+            const to = response?.fields.find(f => f.name === target && f.kind === 'data');
             if ((!from && !to) || (source && !from) || (target && !to)) {
                 throw new Error(key + ' 需要有效的请求来源或响应数据项');
             }
@@ -252,13 +266,19 @@
     }
 
     function compile(profile) {
-        if (![1, 2].includes(profile?.version) || typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 48) {
-            throw new Error('请使用版本 1 或 2 的模板，名称为 1 至 48 个字符');
+        if (![1, 2].includes(profile?.version)) throw new Error('请使用版本 1 或 2 的模板');
+        if (typeof profile.name !== 'string' || !profile.name.trim() || profile.name.length > 48) {
+            throw new Error('模板名称需要 1 至 48 个字符');
         }
         const request = compileFrame(profile.request);
-        const response = compileFrame(profile.response, request);
+        // 仅显式 null 表示单向协议。缺失、空数组或残缺的响应不能悄悄变成只发不验。
+        const response = profile.response === null ? null : compileFrame(profile.response, request);
         if (profile.version === 1 && profile.state != null) throw new Error('设备状态需要版本 2 模板');
-        const state = profile.version === 2 ? compileState(profile.state, request, response) : null;
+        let state = null;
+        if (profile.version === 2) {
+            try { state = compileState(profile.state, request, response); }
+            catch (err) { throw Object.assign(new Error('设备状态 · ' + err.message), { section: 'state' }); }
+        }
         return { name: profile.name, request, response, state };
     }
 
@@ -275,7 +295,9 @@
         const memory = new Map();
         const rulesBySize = new Map();
         for (const rule of rules) {
-            if (!rule.request.fields.some(f => f.kind === 'fixed')) throw new Error(rule.name + ' 请求至少需要一个固定字段');
+            if ((rule.response || rule.state) && !rule.request.fields.some(f => f.kind === 'fixed')) {
+                throw new Error(rule.name + ' 请求至少需要一个固定字段');
+            }
             const bucket = rulesBySize.get(rule.request.size);
             if (bucket) bucket.push(rule);
             else rulesBySize.set(rule.request.size, [rule]);
@@ -308,7 +330,7 @@
         const routes = services && services.size < rules.length
             ? new Map(Array.from(rulesBySize, ([size, bucket]) => [size, bucket.filter(r => services.has(r.name))]))
             : rulesBySize;
-        function respond(bytes, criteria) {
+        function respond(bytes, criteria, expected) {
             const candidates = routes.get(bytes.length);
             if (!candidates) return null;
             let rule = null;
@@ -319,6 +341,7 @@
                 }
             }
             if (!rule) return null;
+            checkExpectation(rule.response, expected, criteria);
             return buildReply(rule, bytes, criteria);
         }
 
@@ -345,11 +368,11 @@
                     return { error: '已达到 1024 个地址与变量组合，请重置设备状态' };
                 }
             }
-            const reply = rule.response.build(bytes, overrides);
-            const replyCandidates = rulesBySize.get(reply.length);
+            const reply = rule.response ? rule.response.build(bytes, overrides) : null;
+            const replyCandidates = reply && rulesBySize.get(reply.length);
             if (replyCandidates) {
                 for (let i = 0; i < replyCandidates.length; i++) {
-                    if (replyCandidates[i].request.matches(reply)) {
+                    if (replyCandidates[i].response && replyCandidates[i].request.matches(reply)) {
                         return { error: '响应也符合请求规则，为避免循环已跳过' };
                     }
                 }
@@ -357,7 +380,7 @@
             for (const change of updates) memory.set(change.id, change);
             const result = { name: rule.name, reply };
             if (checks) result.issue = fieldDifference(checks, reply);
-            if (summaries) result.summary = summarize(rule.response, reply);
+            if (summaries) result.summary = reply ? summarize(rule.response, reply) : summarize(rule.request, bytes);
             return result;
         }
         // 步骤指定模板，与后台应答共享设备状态及循环保护。
@@ -420,6 +443,10 @@
         return { input, expected: parse(text) };
     }
 
+    function checkExpectation(response, expected, criteria) {
+        if (!response && (expected || criteria)) throw new Error('仅请求模板没有响应帧，请移除 => 及响应预期');
+    }
+
     function fieldChecks(response, criteria) {
         return Object.entries(criteria).map(([name, value]) => {
             const field = response.fields.find(f => f.name === name && f.kind === 'data');
@@ -462,9 +489,12 @@
         return scenarioLines(text).map(line => {
             try {
                 const { input, expected, criteria } = parseStep(line);
-                const result = route(input, criteria);
+                const result = route(input, criteria, expected);
                 if (!result) throw new Error('没有匹配的请求，请检查长度、固定值与校验');
                 if (result.error) throw new Error(result.error);
+                if (!result.reply) {
+                    return { name: result.name, requestOnly: true, actual: null, error: '', checked: false, summary: result.summary };
+                }
                 const issue = difference(expected, result.reply);
                 const error = issue ? issue + '\n预期 ' + hex(expected) : result.issue || '';
                 return { name: result.name, actual: hex(result.reply), error, checked: !!(expected || criteria), criteria, summary: result.summary };
@@ -515,6 +545,7 @@
                 }
                 if (matches.length > 1) throw new Error('请求同时命中 ' + matches.map(r => r.name).join('、'));
                 const { name, request, response } = matches[0];
+                checkExpectation(response, expected, criteria);
                 if (expected) {
                     const issue = response.mismatch(expected, input);
                     if (issue) throw new Error('预期响应 · ' + issue);

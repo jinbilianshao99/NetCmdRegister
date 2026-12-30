@@ -204,3 +204,24 @@ test('连接期间停止时未提交任何请求', () => withPeer(() => {}, asyn
     await delay(30);
     expect(requests).toEqual([]);
 }));
+
+describe('UDP 仅请求下发', () => {
+    const control = require('./examples/request-only.json');
+    const raw = P.generateRequests(control, 1)[0];
+    const profiles = [control, ...config.profiles];
+    test('不要求回包，可与查询混排，单向写入单列计数', () => withPeer((bytes, send) => {
+        if (bytes.equals(wire(query))) send(wire(initial));
+    }, async (run, requests) => {
+        const report = await run({ profiles, text: [raw, raw, exact].join('\n') });
+        expect(requests).toEqual([wire(raw), wire(raw), wire(query)].map(b => b.toString('hex')));
+        expect(report.results.map(r => r.status)).toEqual(['sent', 'sent', 'passed']);
+        expect(report.stats).toMatchObject({ sent: 2, passed: 1, failed: 0, timeouts: 0, meanMs: report.results[2].elapsedMs });
+        const single = await run({ profiles, text: raw });
+        expect(single.stats).toMatchObject({ sent: 1, passed: 0, validated: 0, failed: 0, meanMs: null });
+    }));
+    test('后续单向请求含响应预期时拒绝发送整组', () => withPeer(() => {}, async (run, requests) => {
+        expect(() => run({ profiles, text: exact + '\n' + raw + ' => 00' })).toThrow(/第 2 条.*仅请求/);
+        await delay(30);
+        expect(requests).toEqual([]);
+    }));
+});

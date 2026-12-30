@@ -20,7 +20,7 @@ function createFlow(flow, { port, send, notify }) {
                 try {
                     const result = respond(bytes);
                     if (result?.error) error(result.error);
-                    else if (result) send(result.reply, source, result.name, err => { if (err) error(err.message); });
+                    else if (result?.reply) send(result.reply, source, result.name, err => { if (err) error(err.message); });
                 } catch (err) { error(err.message); }
             }
         };
@@ -196,7 +196,7 @@ function createFlow(flow, { port, send, notify }) {
                 if (result?.error) return event(result.error);
                 if (result) {
                     received++;
-                    transmit(result.reply, '后台 · ' + result.name, true);
+                    if (result.reply) transmit(result.reply, '后台 · ' + result.name, true);
                     return;
                 }
             }

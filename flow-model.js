@@ -9,6 +9,7 @@
     const incoming = action => !['send', 'publish'].includes(action);
     const receiveSide = action => ['ask', 'listen'].includes(action) ? 'response' : 'request';
     const sendSide = action => action === 'answer' ? 'response' : 'request';
+    const supports = (profile, action) => profile?.response !== null || action === 'send' || action === 'receive';
     function step(template = '', action = 'ask') {
         return {
             template, action, delay: 0, timeout: 3000, next: 'next', failure: 'fail',
@@ -78,6 +79,7 @@
                 const rule = templates.get(template);
                 if (!rule) throw new Error('请指定已有模板 · ' + template);
                 if (typeof action !== 'string' || !Object.hasOwn(actions, action)) throw new Error('动作无效');
+                if (!supports(rule, action)) throw new Error(template + ' 仅支持「只发请求」和「只收请求」');
                 if (action === 'answer' || action === 'publish') local.add(template);
                 if (action === 'publish' && rule.state?.bindings.some(b => b.from)) {
                     throw new Error('主动推送须使用不写入设备状态的只读模板');
@@ -183,11 +185,11 @@
     // 批量 HEX 转步骤时，只保留数据项的实际值。后续编辑会重算长度和校验。
     function fromBatch(profiles, text, { timeout = 1000, interval = 200, halt = true } = {}) {
         const plan = P.planTrial(profiles, text);
-        return plan.map(({ name, request, input, expected, checks }, i) => {
-            const s = step(name);
+        return plan.map(({ name, request, response, input, expected, checks }, i) => {
+            const s = step(name, response ? 'ask' : 'send');
             s.delay = i ? interval : 0;
             s.timeout = timeout;
-            if (!halt && i + 1 < plan.length) s.failure = i + 2;
+            if (response && !halt && i + 1 < plan.length) s.failure = i + 2;
             s.fill = request.fields.filter(f => f.kind === 'data').map(f => ({
                 field: f.name, value: P.hex(input.subarray(f.offset, f.offset + f.size))
             }));
@@ -262,7 +264,7 @@
         return flow;
     }
 
-    const api = { step, create, compile, fromBatch, rearrange, actions, active, incoming, receiveSide, sendSide, examples };
+    const api = { step, create, compile, fromBatch, rearrange, actions, supports, active, incoming, receiveSide, sendSide, examples };
     if (typeof module !== 'undefined') module.exports = api;
     if (typeof window !== 'undefined') window.FlowModel = api;
 })();

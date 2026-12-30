@@ -363,7 +363,7 @@
                         <p class="hint">从模板初值开始，每条加 1 并重算校验。建议选响应中原样回填的流水号。追加不会发包。</p>
                     </div>
                     <textarea id="scenario" rows="4" spellcheck="false" aria-label="联调测试序列" placeholder="请求 HEX  =>  预期响应（可选）"></textarea>
-                        <p class="hint">每行一条请求。用 =&gt; 追加响应 HEX 或 {"字段名":"01"} 核对结果。只选一个模板时，留空即使用模板初值。</p>
+                        <p class="hint">每行一条请求。仅请求项只填 HEX，双向项可用 =&gt; 追加响应 HEX 或 {"字段名":"01"}。只选一个模板时，留空即使用模板初值。</p>
                     </div>
                     <div id="flow-steps" hidden>
                         <div class="studio-line flow-heading">
@@ -457,14 +457,16 @@
                     <button id="show-request">请求帧</button>
                     <button id="show-response">响应帧</button>
                     <button id="state-mode">设备状态</button>
-                    <button id="append-field" class="right">＋ 添加字段</button>
+                    <label class="request-option right"><input type="checkbox" id="request-only"> 仅请求（无需响应）</label>
+                    <button id="append-field">＋ 添加字段</button>
                 </nav>
+                <p id="template-issue" role="status" hidden></p>
                 <section id="state-panel" hidden>
                     <div class="studio-line">
                         <label>按请求字段区分设备 <select id="device-field"></select></label>
                         <button id="add-binding" class="right">＋ 绑定变量</button>
                     </div>
-                    <p>同一设备按变量名共享状态。请求写入先于响应读取，未写入时使用响应数据项的 HEX 初值。</p>
+                    <p id="state-hint"></p>
                     <div id="bindings"></div>
                 </section>
                 <p class="hint">可按字段或字节偏移指定范围，含两端。偏移从 0 开始。留空时长度统计全帧，校验从帧头算到校验位之前。固定值参与匹配，数据项可变。</p>

@@ -61,13 +61,13 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (bound || !local.value) local.value = bound || $('local-port').value;
         $('execute').disabled = pending || !!mustStop || trial.running();
         $('execute').textContent = offline ? '开始验证' : listen ? (active && !mustStop ? '重启模拟' : '启动模拟') : custom ? '启动收发' : '确认下发';
-        $('task-hint').textContent = offline ? (custom ? '仅在内存中交换报文。最多 15 秒或 200 帧。' : '按模板生成响应并核对结果，不会发送网络数据。')
+        $('task-hint').textContent = offline ? (custom ? '仅在内存中交换报文。最多 15 秒或 200 帧。' : '本地检查请求，有响应帧时试算并核对响应。不会发送网络数据。')
             : mustStop ? '要更换模板或监听设置，请先停止当前模拟。停止 TCP 模拟会断开所有客户端。'
-            : listen && tcp ? '作为 TCP 服务端，只接受指定 IPv4，按模板分帧并原连接应答。停止模拟会关闭端口。'
-            : listen ? '用勾选的模板自动应答，回包发往请求来源端口。关闭模拟台后继续运行。'
+            : listen && tcp ? '仅接受指定 IPv4，按模板分帧。仅请求模板只接收，其余在原连接应答。停止模拟会关闭端口。'
+            : listen ? '仅请求模板只接收，其余模板回包到请求来源端口。关闭模拟台后继续运行。'
             : custom ? '从本地监听端口收发。先接收时，对端端口填 0 可识别首个匹配来源。关闭模拟台后继续运行。'
-            : tcp ? '每批共用一条 TCP 连接，逐条等待响应。超时或断线将停止后续下发。'
-            : '使用临时 UDP 端口，按顺序发送并等待响应。关闭模拟台会停止后续下发。';
+            : tcp ? '每批共用一条 TCP 连接，仅请求项不等响应。超时或断线将停止后续下发。'
+            : '使用临时 UDP 端口，按顺序发送，仅请求项不等响应。关闭模拟台会停止后续下发。';
     }
     function switchMode(next) {
         mode = next;
@@ -128,7 +128,9 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
                     edit(items, '从请求序列生成');
                 } else if (!steps.length) {
                     const profile = chosen()[0] || library()[0];
-                    const first = profile ? [F.step(profile.name, mode === 'reply' ? 'answer' : 'ask')] : [];
+                    const passive = mode === 'reply';
+                    const first = profile ? [F.step(profile.name, profile.response
+                        ? (passive ? 'answer' : 'ask') : (passive ? 'receive' : 'send'))] : [];
                     if (first.length && mode === 'reply') first[0].timeout = 0;
                     edit(first, '自定义');
                 } else editor.show(steps);
@@ -145,7 +147,7 @@ window.createFlowPanel = ({ api, action, status, log, port, chosen, library, ins
         if (steps.length >= 200) throw new Error('最多 200 步');
         const profile = chosen()[0] || library()[0];
         if (!profile) throw new Error('请先保存协议模板或载入示例');
-        steps.push(F.step(profile.name));
+        steps.push(F.step(profile.name, profile.response ? 'ask' : 'send'));
         editor.show(steps, true);
         changed();
         $('flow-rows').lastElementChild.scrollIntoView({ block: 'nearest' });

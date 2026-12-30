@@ -36,7 +36,7 @@ function createTcpDevice({ flow, peer, port }, { packet, log, failed, connection
                 packet('recv', bytes, address);
                 const result = respond(bytes);
                 if (result?.error) log(address + ' · ' + result.error, 'error');
-                else if (result) {
+                else if (result?.reply) {
                     const ready = socket.write(result.reply, err => {
                         if (!err && !signal.aborted) packet('sent', result.reply, address, '自动应答 · ' + result.name);
                     });

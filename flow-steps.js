@@ -69,6 +69,10 @@ window.createFlowSteps = ({ library, changed, status }) => {
             panel.textContent = '请先从已保存的协议中选择模板';
             return panel;
         }
+        if (!R.supports(profile, s.action)) {
+            panel.textContent = '此模板仅有请求帧，请重新选择本端动作';
+            return panel;
+        }
         const rx = profile[R.receiveSide(s.action)];
         const tx = profile[R.sendSide(s.action)].filter(f => f.kind === 'data' &&
             !(s.action === 'answer' && profile.state?.bindings.some(b => b.target === f.name)));
@@ -187,9 +191,11 @@ window.createFlowSteps = ({ library, changed, status }) => {
             const row = node('div');
             row.className = 'flow-grid flow-row';
             const profile = profiles.find(p => p.name === s.template);
-            const action = select('本端动作', Object.entries(R.actions), s.action, value => reset(s.template, value));
+            const actions = Object.entries(R.actions).filter(([key]) => R.supports(profile, key));
+            const action = select('本端动作', actions, s.action, value => reset(s.template, value));
             const template = select('协议模板', profileOptions, s.template, value => reset(value, s.action));
             async function reset(name, type) {
+                if (!R.supports(profiles.find(p => p.name === name), type)) type = R.active(type) ? 'send' : 'receive';
                 if ((s.save.length || s.fill.length || s.counter || s.check || s.expect) && !await window.confirmAction('更换动作或模板会清除此步的字段配置，继续吗？')) {
                     action.value = s.action;
                     template.value = s.template;

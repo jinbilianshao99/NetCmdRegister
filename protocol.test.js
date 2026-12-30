@@ -364,3 +364,46 @@ describe('回归 · HEX 编解码及匹配', () => {
         }
     });
 });
+
+describe('仅请求模板和保存诊断', () => {
+    const profile = require('./examples/request-only.json');
+    const raw = 'A0 06 00 00 00 00 01 01 06';
+    test('控制通道配置保持小端范围长度和异或校验，可往返模板库、解析并本地验证', () => {
+        expect(P.loadLibrary(JSON.stringify([profile]))).toEqual({ valid: [profile], skipped: 0 });
+        expect(P.generateRequests(profile, 1)).toEqual([raw]);
+        const { request, response } = P.compile(profile);
+        expect(response).toBeNull();
+        expect(request.mismatch(P.parse(raw))).toBe('');
+        const results = P.runScenario([profile], raw + '\n' + raw.slice(0, -2) + '07');
+        expect(results[0]).toMatchObject({ requestOnly: true, checked: false, actual: null, error: '' });
+        expect(results[1].error).toMatch(/没有匹配/);
+    });
+    test('残缺的双向模板不自动变成单向，错误定位到帧、行、字段及缺少的宽度', () => {
+        const p = P.example();
+        for (const response of [[], undefined, false]) expect(() => P.compile({ ...p, response })).toThrow(/响应帧/);
+        p.response[1] = { name: '长度', size: 2, kind: 'fixed', value: '  ' };
+        expect(() => P.compile(p)).toThrow(/响应帧.*第 2 行「长度」.*填写 2 字节 HEX/);
+        p.response[1].value = '6';
+        expect(() => P.compile(p)).toThrow(/响应帧.*第 2 行.*完整/);
+        p.response[1].value = '06';
+        expect(() => P.compile(p)).toThrow(/响应帧.*第 2 行.*当前 1 字节/);
+        p.request[4].startField = '旧字段';
+        expect(() => P.compile(p)).toThrow(/请求帧.*第 5 行「校验」.*旧字段/);
+        expect(P.loadLibrary(JSON.stringify([p, profile]))).toEqual({ valid: [profile], skipped: 1 });
+    });
+    test.each(['AA', '{"状态":"00"}'])('拒绝单向预期 %s 且不写入后续查询的状态', expected => {
+        const [read, write] = P.stateExamples();
+        write.response = null;
+        expect(() => P.compile(write)).toThrow(/仅请求.*响应读取/);
+        write.state.bindings[0].target = '';
+        const command = P.generateRequests(write, 1)[0];
+        const query = P.generateRequests(read, 1)[0];
+        const text = [command + ' => ' + expected, query, command, query].join('\n');
+        expect(() => P.planTrial([write, read], text)).toThrow(/第 1 条.*仅请求/);
+        const rows = P.runScenario([write, read], text);
+        expect(rows[0].error).toMatch(/仅请求/);
+        expect(rows[1].actual).toContain('81 00 81');
+        expect(rows[2].requestOnly).toBe(true);
+        expect(rows[3].actual).toContain('81 01 80');
+    });
+});

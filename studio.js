@@ -5,6 +5,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     const storageKey = 'netCmdProtocolProfiles.v1';
     const types = { fixed: '固定值', data: '数据项', length: '自动长度', check: '校验' };
     let draft = P.example();
+    let parkedResponse = null;
     let side = 'request';
     let saved = [];
     let dirty = false;
@@ -41,7 +42,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         status('本地协议模板无法读取：' + err.message, true);
     }
 
-    function simulateOnce(bytes, rule = P.compile(draft)) {
+    function simulateOnce(bytes, rule) {
         if (!rule.state) return rule.response.build(bytes);
         const result = P.compiledResponder([rule])(bytes);
         if (!result || result.error) throw new Error(result?.error || '请求与当前规则不匹配');
@@ -49,14 +50,53 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     }
 
     const current = () => {
-        // 无状态时允许单独编辑请求。状态模板的请求、响应和绑定一次编译即可。
-        const rule = draft.state ? P.compile(draft) : undefined;
-        const request = rule?.request ?? P.compileFrame(draft.request);
-        const input = request.build();
-        if (side === 'request') return { frame: request, bytes: input, rule };
-        const frame = rule?.response ?? P.compileFrame(draft.response, request);
-        return { frame, bytes: rule ? simulateOnce(input, rule) : frame.build(input), input };
+        // 始终按保存规则检查整个模板。响应有误时仍允许单独查看和发送有效请求。
+        let rule;
+        try { rule = P.compile(draft); }
+        catch (issue) {
+            if (side !== 'request' || issue.side !== 'response') throw issue;
+            const frame = P.compileFrame(draft.request);
+            return { frame, bytes: frame.build(), issue };
+        }
+        const input = rule.request.build();
+        if (side === 'request') return { frame: rule.request, bytes: input, rule };
+        return { frame: rule.response, bytes: simulateOnce(input, rule), input };
     };
+
+    function markIssue(issue) {
+        const hint = $('template-issue');
+        hint.hidden = !issue || issue.side === side;
+        hint.textContent = hint.hidden ? '' : '暂时无法保存 · ' + issue.message;
+        for (const el of $('editor-panel').querySelectorAll('[aria-invalid]')) el.removeAttribute('aria-invalid');
+        if (issue?.section === 'state') $('state-mode').setAttribute('aria-invalid', 'true');
+        if (!issue?.side) return;
+        $('show-' + issue.side).setAttribute('aria-invalid', 'true');
+        if (side !== issue.side) return;
+        const field = $('field-rows').rows[issue.index]?.querySelector('[data-key="' + issue.key + '"]');
+        field?.setAttribute('aria-invalid', 'true');
+    }
+
+    function validateDraft() {
+        try { P.compile(draft); }
+        catch (err) {
+            if (err.side && side !== err.side) {
+                side = err.side;
+                renderFields();
+            }
+            if (!draft.name) $('profile-name').focus();
+            else if (err.section === 'state') {
+                $('state-panel').hidden = false;
+                $('state-mode').setAttribute('aria-pressed', 'true');
+                $('state-panel').scrollIntoView({ block: 'nearest' });
+            }
+            else if (err.side) {
+                const field = $('field-rows').querySelector('[aria-invalid]');
+                field?.focus();
+                field?.scrollIntoView({ block: 'nearest', inline: 'nearest' });
+            }
+            throw err;
+        }
+    }
 
     function preview() {
         $('decode-result').textContent = '';
@@ -64,7 +104,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             : draft.state ? '响应帧预览 · 按初始状态试算' : '响应帧预览 · 使用当前请求值';
         const output = $('frame-hex');
         try {
-            const { bytes, frame } = current();
+            const { bytes, frame, issue } = current();
+            markIssue(issue);
             for (const [index, f] of frame.fields.entries()) {
                 if (['check', 'length'].includes(f.kind)) {
                     const cell = $('field-rows').rows[index].cells[5];
@@ -76,7 +117,9 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             $('register-frame').disabled = $('send-frame').disabled = false;
             output.classList.remove('invalid');
         } catch (err) {
-            output.textContent = err.message;
+            markIssue(err.side || err.section || !draft.name ? err : null);
+            output.textContent = err.side === 'response' && side === 'response'
+                ? err.message + '\n协议无需回包时，可勾选「仅请求（无需响应）」。' : err.message;
             $('preview-size').textContent = '';
             $('register-frame').disabled = $('send-frame').disabled = true;
             output.classList.add('invalid');
@@ -107,6 +150,10 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         const rows = draft[side];
         const body = $('field-rows');
         const fragment = document.createDocumentFragment();
+        const oneWay = draft.response === null;
+        $('request-only').checked = oneWay;
+        $('show-response').hidden = $('show-response').disabled = oneWay;
+        $('open-decode').textContent = oneWay ? '解析报文' : '解析报文 / 试算应答';
         $('show-request').setAttribute('aria-pressed', String(side === 'request'));
         $('show-response').setAttribute('aria-pressed', String(side === 'response'));
         rows.forEach((f, i) => {
@@ -124,6 +171,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             };
             function input(col, key, title, numeric = false) {
                 const el = control(col, 'input', title);
+                el.dataset.key = key;
                 el.type = numeric ? 'number' : 'text';
                 el.value = f[key] ?? '';
                 el.placeholder = title;
@@ -137,8 +185,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             }
             function select(col, key, labels, title, update) {
                 const el = control(col, 'select', title);
+                el.dataset.key = key;
                 for (const [value, label] of labels) el.add(new window.Option(label, value));
-                if (key === 'startField' || key === 'endField') el.dataset.boundary = key;
                 el.value = f[key] ?? (key === 'range' ? 'byte' : '');
                 el.onchange = () => {
                     f[key] = el.value;
@@ -150,9 +198,9 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             fieldName.onchange = () => {
                 renderBindings();
                 // 重命名后保留未解析的引用并提示用户重新选择，避免悄悄改变校验范围。
-                for (const select of body.querySelectorAll('select[data-boundary]')) {
+                for (const select of body.querySelectorAll('select[data-key="startField"], select[data-key="endField"]')) {
                     const index = select.closest('tr').sectionRowIndex;
-                    const value = rows[index][select.dataset.boundary] ?? '';
+                    const value = rows[index][select.dataset.key] ?? '';
                     select.length = 1;
                     for (const r of rows) select.add(new window.Option(r.name, r.name));
                     select.value = value;
@@ -240,7 +288,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         const ruleFrag = document.createDocumentFragment();
         optionFrag.appendChild(new window.Option('切换已保存模板', ''));
         for (const profile of saved) {
-            optionFrag.appendChild(new window.Option(profile.name, profile.name));
+            const title = profile.name + (profile.response === null ? ' · 仅请求' : '');
+            optionFrag.appendChild(new window.Option(title, profile.name));
             const label = document.createElement('label');
             const box = document.createElement('input');
             box.type = 'checkbox';
@@ -250,7 +299,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
                 else selected.delete(profile.name);
                 restoreCases();
             };
-            label.append(box, ' ' + profile.name);
+            label.append(box, ' ' + title);
             ruleFrag.appendChild(label);
         }
         list.replaceChildren(optionFrag);
@@ -262,10 +311,11 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         if (dirty && !await window.confirmAction('放弃当前未保存的修改？')) return;
         setMode('edit');
         draft = window.structuredClone(profile);
+        parkedResponse = null;
         dirty = imported;
         $('profile-name').value = draft.name;
         side = 'request';
-        status(imported ? '已载入，保存后可用于自动应答' : '已载入 ' + draft.name);
+        status(imported ? (draft.response ? '已载入，保存后可用于自动应答' : '已载入仅请求模板，保存后可用于联调') : '已载入 ' + draft.name);
         renderFields();
     }
 
@@ -285,8 +335,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     $('profile-name').value = draft.name;
     $('profile-name').oninput = () => {
         draft.name = $('profile-name').value.trim();
-        dirty = true;
-        status('有未保存的修改');
+        changed();
     };
     $('profile-list').onchange = e => {
         const profile = saved.find(p => p.name === e.target.value);
@@ -294,10 +343,12 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         e.target.value = '';
     };
     action('sample', () => load(P.example(), true));
-    async function saveProfile() {
-        P.compile(draft);
+    async function saveProfile(forFlow = false) {
+        validateDraft();
         const index = saved.findIndex(p => p.name === draft.name);
-        if (index >= 0 && !await window.confirmAction('覆盖已保存的模板「' + draft.name + '」？')) return;
+        if (forFlow && index < 0 && !await window.confirmAction('将当前协议保存为「' + draft.name + '」并进入联调？')) return;
+        const warning = saved[index]?.response && !draft.response ? '\n将改为仅请求，已保存的响应帧和响应读取绑定会被移除。' : '';
+        if (index >= 0 && !await window.confirmAction('覆盖已保存的模板「' + draft.name + '」？' + warning)) return;
         const next = saved.slice();
         next[index < 0 ? next.length : index] = window.structuredClone(draft);
         persist(next, [...selected, draft.name]);
@@ -314,7 +365,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         status('已删除本地模板，草稿保留' + (flow.running() ? '。已启用的规则仍在运行' : ''));
     });
     action('export-profile', async () => {
-        P.compile(draft);
+        validateDraft();
         const result = await api.exportProfile(JSON.stringify(draft, null, 2));
         if (!result.canceled) status(result.success ? '模板已导出' : result.error, !result.success);
     });
@@ -327,6 +378,38 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     });
     action('show-request', () => { side = 'request'; renderFields(); });
     action('show-response', () => { side = 'response'; renderFields(); });
+    $('request-only').onchange = () => {
+        const bindings = draft.state?.bindings || [];
+        if ($('request-only').checked) {
+            // 暂存只属于当前草稿，避免误切换丢失填写内容，也不把禁用的响应写入文件。
+            parkedResponse = {
+                rows: draft.response, device: draft.state?.device,
+                targets: new Map(bindings.map(b => [b, b.target])),
+                reads: bindings.map((item, i) => ({ item, i })).filter(({ item }) => item.target && !item.source)
+            };
+            draft.response = null;
+            // 纯读取绑定随响应暂存。带写入的绑定仍可供静默设备更新状态。
+            for (const { i } of [...parkedResponse.reads].reverse()) bindings.splice(i, 1);
+            for (const b of bindings) b.target = '';
+            if (!bindings.length) {
+                delete draft.state;
+                draft.version = 1;
+            }
+            side = 'request';
+        } else {
+            draft.response = parkedResponse?.rows ?? [{ name: '响应', kind: 'fixed', size: 1, value: '' }];
+            for (const b of bindings) b.target = parkedResponse?.targets.get(b) ?? '';
+            if (parkedResponse?.reads.length) {
+                draft.version = 2;
+                draft.state ??= { device: parkedResponse.device, bindings };
+                for (const { item, i } of parkedResponse.reads) bindings.splice(i, 0, item);
+            }
+            parkedResponse = null;
+            side = 'response';
+        }
+        changed(true);
+        if (!draft.response) status('仅请求 · 保存和导出不包含响应帧，下发时不等待回包');
+    };
     action('append-field', () => {
         if (draft[side].length >= 64) throw new Error('每帧最多 64 个字段');
         draft[side].push({ name: '', kind: 'data', size: 1, value: '00' });
@@ -367,22 +450,27 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
         const output = $('decode-result');
         output.textContent = '';
         const bytes = P.parse($('decode-input').value);
-        const { frame, input, rule } = current();
+        const { frame, input, rule, issue: templateIssue } = current();
         const issue = frame.mismatch(bytes, input);
         if (issue) throw new Error(issue);
         const parts = frame.fields.map(f => {
             const raw = P.hex(bytes.subarray(f.offset, f.offset + f.size));
             return f.name + ' = ' + (f.view ? P.describeField(raw, f.view) + '  [' + raw + ']' : raw);
         });
-        if (side === 'request') parts.push('模拟响应 → ' + P.hex(simulateOnce(bytes, rule)));
+        if (side === 'request' && rule?.response) parts.push('模拟响应 → ' + P.hex(simulateOnce(bytes, rule)));
         output.textContent = parts.join('\n');
         output.scrollIntoView({ block: 'nearest' });
-        status('校验通过' + (side === 'response' ? '，取请求值字段按当前请求核对' : '，仅本地试算'));
+        if (templateIssue) status('请求校验通过，无法试算 · ' + templateIssue.message, true);
+        else if (!draft.response) status('请求校验通过，无需响应');
+        else status('校验通过' + (side === 'response' ? '，取请求值字段按当前请求核对' : '，仅本地试算'));
     });
 
     function renderBindings() {
         const sourceFields = draft.request.filter(f => ['data', 'fixed'].includes(f.kind) && f.name);
-        const targets = draft.response.filter(f => f.kind === 'data' && f.name);
+        const targets = draft.response?.filter(f => f.kind === 'data' && f.name) || [];
+        $('state-hint').textContent = draft.response
+            ? '同一设备按变量名共享状态。请求写入先于响应读取，未写入时使用响应数据项的 HEX 初值。'
+            : '仅请求模板只写入设备状态。请选择请求写入字段，可用同一设备的查询模板读回。';
         const config = draft.state;
         const device = $('device-field');
         function options(select, fields, empty, value) {
@@ -418,7 +506,8 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
             source.onchange = () => { item.source = source.value; changed(); };
             const target = document.createElement('select');
             target.setAttribute('aria-label', '响应读取字段');
-            options(target, targets, '不读取', item.target);
+            target.disabled = !draft.response;
+            options(target, targets, draft.response ? '不读取' : '无需响应', item.target);
             target.onchange = () => { item.target = target.value; changed(); };
             const remove = document.createElement('button');
             remove.textContent = '删除绑定';
@@ -538,10 +627,7 @@ window.setupProtocolStudio = ({ target, port, latest, send, log, register, recor
     action('edit-mode', () => setMode('edit'));
     action('flow-mode', () => setMode('flow'));
     action('use-profile', async () => {
-        if (dirty || !saved.some(p => p.name === draft.name)) {
-            if (!saved.some(p => p.name === draft.name) && !await window.confirmAction('将当前协议保存为「' + draft.name + '」并进入联调？')) return;
-            if (!await saveProfile()) return;
-        }
+        if ((dirty || !saved.some(p => p.name === draft.name)) && !await saveProfile(true)) return;
         selected.clear();
         selected.add(draft.name);
         renderLibrary();
