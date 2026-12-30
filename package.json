@@ -2,7 +2,7 @@
   "name": "net-cmd-register",
   "description": "网络命令注册器，支持 UDP / TCP 报文调试、自定义协议和多步流程模拟。",
   "main": "./main.js",
-  "version": "1.8.1",
+  "version": "1.8.2",
   "author": "liansixin",
   "license": "MIT",
   "build": {

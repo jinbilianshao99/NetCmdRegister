@@ -5,11 +5,11 @@
 
 **NetCmdRegister** 是面向嵌入式开发和测试人员的 UDP / TCP 报文调试工具。可以保存命令、按字段配置协议，也可以代替联调环境中缺少的设备，验证请求、响应和状态变化。
 
-## 开发版 · 仅请求模板
+## 1.8.2 更新
 
 协议没有回包时，在「协议模拟台 → 协议编辑」勾选「仅请求（无需响应）」，填写请求帧即可保存。下发时只记录发送结果，模拟设备收到后不回包。双向模板的预览会同步检查两帧，点击保存可跳到出错字段。
 
-[仅请求示例](examples/request-only.json) · [单向配置与回读](PROTOCOL.md#只发请求无需响应)
+[仅请求示例](examples/request-only.json) · [单向配置与回读](PROTOCOL.md#只发请求无需响应) · [v1.8.2 安装包](https://github.com/jinbilianshao99/NetCmdRegister/releases/tag/v1.8.2)
 
 ## 1.8.1 更新
 
